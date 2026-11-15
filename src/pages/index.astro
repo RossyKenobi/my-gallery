@@ -109,6 +109,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
               {currentUsernameLower && (
                 <a href={`/u/${currentUsernameLower}`} class="user-menu-item">My Page</a>
               )}
+              <a href="/stock" class="user-menu-item">Stock</a>
               <button class="user-menu-item" id="user-menu-manage">Account</button>
               <button class="user-menu-item user-menu-signout" id="user-menu-signout">Sign out</button>
             </div>
@@ -128,6 +129,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
             {currentUsernameLower && (
               <a href={`/u/${currentUsernameLower}`} class="user-menu-item mobile-link" id="mobile-mypage-btn">My Page</a>
             )}
+            <a href="/stock" class="user-menu-item mobile-link" id="mobile-stock-btn">Stock</a>
             <button class="user-menu-item mobile-link" id="mobile-account-btn">Account</button>
             <button class="user-menu-item user-menu-signout mobile-link" id="mobile-signout-btn">Sign out</button>
           </>
