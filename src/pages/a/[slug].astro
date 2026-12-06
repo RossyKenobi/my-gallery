@@ -1,0 +1,533 @@
+---
+export const prerender = true;
+
+interface EncryptedArtifactPayload {
+  v: number;
+  slug: string;
+  kdf: string;
+  iter: number;
+  salt: string;
+  iv: string;
+  ct: string;
+}
+
+export function getStaticPaths() {
+  const modules = import.meta.glob<EncryptedArtifactPayload | { default: EncryptedArtifactPayload }>(
+    '../../data/artifacts/*.enc.json',
+    { eager: true }
+  );
+
+  return Object.values(modules).map((mod) => {
+    const payload = 'default' in mod ? mod.default : mod;
+    return {
+      params: { slug: payload.slug },
+      props: { payload },
+    };
+  });
+}
+
+const { payload } = Astro.props as { payload: EncryptedArtifactPayload };
+const safePayloadJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+---
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Protected Artifact · penumbrae.uk</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      :root {
+        --bg-canvas: #e4e7e2;
+        --bg-sheet: #ecefe9;
+        --ink-main: #212625;
+        --ink-muted: #525e5b;
+        --ink-faint: #75827e;
+        --spot: #2b4d50;
+        --spot-hover: #213d40;
+        --alert: #8c4a3e;
+        --rule: rgba(33, 38, 37, 0.14);
+        --rule-hard: rgba(33, 38, 37, 0.34);
+        --font-body: 'PingFang SC', 'Hiragino Sans GB', 'Avenir Next', 'Helvetica Neue', sans-serif;
+        --font-mono: 'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
+        --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background-color: var(--bg-canvas);
+        color: var(--ink-main);
+        font-family: var(--font-body);
+        font-size: 14px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .paper-grain {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 10;
+        opacity: 0.032;
+        background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+
+      .shell {
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        padding: 24px 20px;
+      }
+
+      .vault {
+        width: 100%;
+        max-width: 440px;
+        background-color: var(--bg-sheet);
+        border: 1px solid var(--rule);
+        padding: 32px 28px 28px;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      .meta-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 14px;
+        border-bottom: 1.5px solid var(--rule-hard);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--ink-muted);
+        letter-spacing: 0.02em;
+      }
+
+      .meta-slug {
+        color: var(--spot);
+        font-weight: 600;
+      }
+
+      h1 {
+        margin: 22px 0 6px;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.25;
+      }
+
+      .lead {
+        margin: 0 0 24px;
+        font-size: 13px;
+        color: var(--ink-muted);
+      }
+
+      .field-label {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--ink-muted);
+        margin-bottom: 8px;
+      }
+
+      .toggle-vis {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--spot);
+        cursor: pointer;
+        border-bottom: 1px dashed rgba(43, 77, 80, 0.45);
+      }
+
+      .toggle-vis:hover {
+        opacity: 0.72;
+      }
+
+      .pass-input {
+        width: 100%;
+        padding: 11px 12px;
+        font-family: var(--font-mono);
+        font-size: 15px;
+        letter-spacing: 0.04em;
+        color: var(--ink-main);
+        background-color: var(--bg-canvas);
+        border: 1px solid var(--rule-hard);
+        border-radius: 0;
+        outline: none;
+        transition: border-color 180ms var(--ease-out);
+      }
+
+      .pass-input:focus {
+        border-color: var(--spot);
+      }
+
+      .remember-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 16px 0 20px;
+        font-size: 12.5px;
+        color: var(--ink-muted);
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .remember-check {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 16px;
+        height: 16px;
+        border: 1.5px solid var(--ink-muted);
+        background: transparent;
+        cursor: pointer;
+        flex-shrink: 0;
+        display: grid;
+        place-content: center;
+        margin: 0;
+        transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+      }
+
+      .remember-check:checked {
+        background-color: var(--spot);
+        border-color: var(--spot);
+      }
+
+      .remember-check:checked::after {
+        content: '';
+        width: 7px;
+        height: 4px;
+        border-left: 1.6px solid #ecefe9;
+        border-bottom: 1.6px solid #ecefe9;
+        transform: rotate(-45deg) translate(0.5px, -1px);
+      }
+
+      .submit-btn {
+        width: 100%;
+        padding: 12px 16px;
+        border: 0;
+        border-radius: 0;
+        background-color: var(--spot);
+        color: #ecefe9;
+        font-family: var(--font-body);
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        cursor: pointer;
+        transition: background-color 180ms var(--ease-out), opacity 180ms var(--ease-out);
+      }
+
+      .submit-btn:hover:not(:disabled) {
+        background-color: var(--spot-hover);
+      }
+
+      .submit-btn:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+
+      .status-line {
+        min-height: 20px;
+        margin-top: 14px;
+        font-size: 12px;
+        color: var(--ink-muted);
+      }
+
+      .status-line.error {
+        color: var(--alert);
+        font-weight: 500;
+      }
+
+      .boot-state {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-muted);
+        letter-spacing: 0.03em;
+      }
+
+      .foot-note {
+        margin-top: 22px;
+        padding-top: 14px;
+        border-top: 1px solid var(--rule);
+        display: flex;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--ink-faint);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="paper-grain" aria-hidden="true"></div>
+    <main class="shell">
+      <div id="bootState" class="boot-state hidden" role="status" aria-live="polite">
+        DECRYPTING ARTIFACT...
+      </div>
+
+      <section id="vaultCard" class="vault hidden" aria-labelledby="vaultHeading">
+        <div class="meta-row">
+          <span>PENUMBRAE.UK / ARTIFACT</span>
+          <span class="meta-slug">{payload.slug}</span>
+        </div>
+
+        <h1 id="vaultHeading">输入口令解锁文档</h1>
+        <p class="lead">
+          内容采用本地 AES-256-GCM 加密。口令仅在当前浏览器用于解密，不发送至任何服务器。
+        </p>
+
+        <form id="unlockForm" novalidate>
+          <div class="field-label">
+            <label for="passInput">访问口令</label>
+            <button type="button" id="toggleVis" class="toggle-vis">显示</button>
+          </div>
+          <input
+            id="passInput"
+            class="pass-input"
+            type="password"
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+            placeholder="xxxx-xxxx-xxxx"
+            required
+          />
+
+          <label class="remember-row">
+            <input id="rememberCheck" class="remember-check" type="checkbox" checked />
+            <span>记住本机（下次点开免输口令）</span>
+          </label>
+
+          <button id="submitBtn" class="submit-btn" type="submit">解锁文档</button>
+          <div id="statusLine" class="status-line" role="status" aria-live="polite"></div>
+        </form>
+
+        <div class="foot-note">
+          <span>AES-256-GCM · PBKDF2</span>
+          <span>NOINDEX</span>
+        </div>
+      </section>
+    </main>
+
+    <script is:inline id="artifact-payload" type="application/json" set:html={safePayloadJson}></script>
+
+    <script is:inline>
+      (async function () {
+        const payloadEl = document.getElementById('artifact-payload');
+        const vaultCard = document.getElementById('vaultCard');
+        const bootState = document.getElementById('bootState');
+        const form = document.getElementById('unlockForm');
+        const passInput = document.getElementById('passInput');
+        const rememberCheck = document.getElementById('rememberCheck');
+        const submitBtn = document.getElementById('submitBtn');
+        const statusLine = document.getElementById('statusLine');
+        const toggleVis = document.getElementById('toggleVis');
+
+        const payload = JSON.parse(payloadEl.textContent || '{}');
+        const STORAGE_KEY = 'artifact_key_v1_' + payload.slug;
+        const enc = new TextEncoder();
+        const dec = new TextDecoder();
+
+        function b64ToBytes(b64) {
+          const bin = atob(b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return bytes;
+        }
+
+        function bytesToB64(bytes) {
+          let bin = '';
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          return btoa(bin);
+        }
+
+        async function decryptWithKey(cryptoKey) {
+          const plain = await crypto.subtle.decrypt(
+            {
+              name: 'AES-GCM',
+              iv: b64ToBytes(payload.iv),
+              additionalData: enc.encode(payload.slug),
+            },
+            cryptoKey,
+            b64ToBytes(payload.ct)
+          );
+          return dec.decode(plain);
+        }
+
+        async function deriveKey(passphrase, extractable) {
+          const baseKey = await crypto.subtle.importKey(
+            'raw',
+            enc.encode(passphrase),
+            'PBKDF2',
+            false,
+            ['deriveKey']
+          );
+          return crypto.subtle.deriveKey(
+            {
+              name: 'PBKDF2',
+              salt: b64ToBytes(payload.salt),
+              iterations: payload.iter,
+              hash: 'SHA-256',
+            },
+            baseKey,
+            { name: 'AES-GCM', length: 256 },
+            extractable,
+            ['decrypt']
+          );
+        }
+
+        function mountHtml(html) {
+          const parsed = new DOMParser().parseFromString(html, 'text/html');
+          if (parsed.title) document.title = parsed.title;
+          if (parsed.documentElement.lang) {
+            document.documentElement.lang = parsed.documentElement.lang;
+          }
+          document.head.replaceChildren(
+            ...Array.from(parsed.head.childNodes).map((n) => document.importNode(n, true))
+          );
+          for (const attr of Array.from(document.body.attributes)) {
+            document.body.removeAttribute(attr.name);
+          }
+          for (const attr of Array.from(parsed.body.attributes)) {
+            document.body.setAttribute(attr.name, attr.value);
+          }
+          document.body.replaceChildren(
+            ...Array.from(parsed.body.childNodes).map((n) => document.importNode(n, true))
+          );
+          document.body.querySelectorAll('script').forEach((oldScript) => {
+            const fresh = document.createElement('script');
+            for (const attr of Array.from(oldScript.attributes)) {
+              fresh.setAttribute(attr.name, attr.value);
+            }
+            fresh.textContent = oldScript.textContent;
+            oldScript.replaceWith(fresh);
+          });
+        }
+
+        function setStatus(msg, isError) {
+          statusLine.textContent = msg || '';
+          statusLine.classList.toggle('error', Boolean(isError));
+        }
+
+        function showVault(errorMsg) {
+          bootState.classList.add('hidden');
+          vaultCard.classList.remove('hidden');
+          if (errorMsg) setStatus(errorMsg, true);
+          passInput.focus();
+        }
+
+        toggleVis.addEventListener('click', function () {
+          const showing = passInput.type === 'text';
+          passInput.type = showing ? 'password' : 'text';
+          toggleVis.textContent = showing ? '显示' : '隐藏';
+          passInput.focus();
+        });
+
+        form.addEventListener('submit', async function (e) {
+          e.preventDefault();
+          const pass = passInput.value.trim();
+          if (!pass) {
+            setStatus('请输入访问口令。', true);
+            passInput.focus();
+            return;
+          }
+          submitBtn.disabled = true;
+          setStatus('正在验证口令并本地解密…', false);
+
+          try {
+            const remember = rememberCheck.checked;
+            const key = await deriveKey(pass, remember);
+            const html = await decryptWithKey(key);
+            if (remember) {
+              try {
+                const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+                localStorage.setItem(STORAGE_KEY, bytesToB64(raw));
+              } catch (_) {}
+            }
+            mountHtml(html);
+          } catch (_) {
+            submitBtn.disabled = false;
+            setStatus('口令不正确，请核对后重试。', true);
+            passInput.select();
+          }
+        });
+
+        // Parse optional one-tap bookmark fragment (#k=<pass> or #<pass>, ignoring #sec-* anchors)
+        let hashPass = null;
+        const rawHash = window.location.hash || '';
+        if (rawHash.length > 1 && !rawHash.startsWith('#sec-')) {
+          const inner = rawHash.slice(1);
+          hashPass = decodeURIComponent(inner.startsWith('k=') ? inner.slice(2) : inner).trim();
+          try {
+            history.replaceState(null, '', window.location.pathname + window.location.search);
+          } catch (_) {}
+        }
+
+        if (!window.crypto || !window.crypto.subtle) {
+          showVault('当前浏览器环境不支持 WebCrypto（请使用 HTTPS 访问）。');
+          return;
+        }
+
+        // 1. Instant cached-device unlock (< 2ms, zero flash)
+        let savedB64 = null;
+        try {
+          savedB64 = localStorage.getItem(STORAGE_KEY);
+        } catch (_) {}
+
+        if (savedB64) {
+          try {
+            const cachedKey = await crypto.subtle.importKey(
+              'raw',
+              b64ToBytes(savedB64),
+              { name: 'AES-GCM' },
+              false,
+              ['decrypt']
+            );
+            const html = await decryptWithKey(cachedKey);
+            mountHtml(html);
+            return;
+          } catch (_) {
+            try {
+              localStorage.removeItem(STORAGE_KEY);
+            } catch (_) {}
+          }
+        }
+
+        // 2. One-tap bookmark fragment unlock
+        if (hashPass) {
+          bootState.classList.remove('hidden');
+          try {
+            const key = await deriveKey(hashPass, true);
+            const html = await decryptWithKey(key);
+            try {
+              const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+              localStorage.setItem(STORAGE_KEY, bytesToB64(raw));
+            } catch (_) {}
+            mountHtml(html);
+            return;
+          } catch (_) {
+            showVault('链接内附口令无效，请手动输入。');
+            return;
+          }
+        }
+
+        // 3. Default manual passphrase screen
+        showVault('');
+      })();
+    </script>
+  </body>
+</html>

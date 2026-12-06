@@ -4,3 +4,4 @@ Disallow: /api/
 Disallow: /sign-in
 Disallow: /sign-up
 Disallow: /finalize
+Disallow: /a/
