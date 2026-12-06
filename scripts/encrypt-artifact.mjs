@@ -41,6 +41,8 @@ function parseArgs(argv) {
       args.in = argv[++i];
     } else if (cur === '--slug' && argv[i + 1]) {
       args.slug = argv[++i];
+    } else if (cur === '--keep-salt') {
+      args.keepSalt = true;
     } else if (cur === '--help' || cur === '-h') {
       args.help = true;
     }
@@ -105,7 +107,12 @@ async function main() {
   }
 
   const html = fs.readFileSync(inputPath, 'utf8');
-  const salt = crypto.randomBytes(16);
+  const outPath = path.join(OUT_DIR, `${slug}.enc.json`);
+  let salt = crypto.randomBytes(16);
+  if (args.keepSalt && fs.existsSync(outPath)) {
+    const prev = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    if (prev.salt) salt = Buffer.from(prev.salt, 'base64');
+  }
   const iv = crypto.randomBytes(12);
   const key = crypto.pbkdf2Sync(
     Buffer.from(passcode, 'utf8'),
@@ -133,7 +140,6 @@ async function main() {
   };
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const outPath = path.join(OUT_DIR, `${slug}.enc.json`);
   fs.writeFileSync(outPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
 
   console.log(`Encrypted ${Buffer.byteLength(html, 'utf8')} bytes -> ${path.relative(REPO_ROOT, outPath)}`);
