@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <style>
-    .shad { fill: rgba(24, 26, 27, 0.26); }
-    .ring { stroke: #181a1b; }
-    .dot { fill: #181a1b; }
-    @media (prefers-color-scheme: dark) {
-      .shad { fill: rgba(234, 236, 235, 0.34); }
-      .ring { stroke: #eaeceb; }
-      .dot { fill: #eaeceb; }
+    .shad { fill: rgba(234, 236, 235, 0.34); }
+    .ring { stroke: #eaeceb; }
+    .dot { fill: #eaeceb; }
+    @media (prefers-color-scheme: light) {
+      .shad { fill: rgba(24, 26, 27, 0.26); }
+      .ring { stroke: #181a1b; }
+      .dot { fill: #181a1b; }
     }
   </style>
   <circle class="shad" cx="13.5" cy="16" r="9.5"/>

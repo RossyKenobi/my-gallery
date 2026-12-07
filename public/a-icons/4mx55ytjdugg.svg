@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .main { fill: #ecefe9; }
+    .mist { fill: #8aa6a1; }
+    @media (prefers-color-scheme: light) {
+      .main { fill: #243a3d; }
+      .mist { fill: #63807c; }
+    }
+  </style>
+  <polygon class="mist" points="14.5,24.5 22,12 29.5,24.5"/>
+  <polygon class="main" points="2.5,24.5 13,7 23.5,24.5"/>
+</svg>
