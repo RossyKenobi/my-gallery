@@ -37,6 +37,8 @@ const safePayloadJson = JSON.stringify(payload).replace(/</g, '\\u003c');
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow, noarchive" />
     <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
     <title>Protected Artifact · penumbrae.uk</title>
     <style>
       *,
@@ -397,7 +399,16 @@ const safePayloadJson = JSON.stringify(payload).replace(/</g, '\\u003c');
             document.documentElement.lang = parsed.documentElement.lang;
           }
           document.head.replaceChildren(
-            ...Array.from(parsed.head.childNodes).map((n) => document.importNode(n, true))
+            ...Array.from(parsed.head.childNodes).map((n) => {
+              if (n.nodeType === 1 && n.nodeName === 'LINK') {
+                const freshLink = document.createElement('link');
+                for (const attr of Array.from(n.attributes)) {
+                  freshLink.setAttribute(attr.name, attr.value);
+                }
+                return freshLink;
+              }
+              return document.importNode(n, true);
+            })
           );
           for (const attr of Array.from(document.body.attributes)) {
             document.body.removeAttribute(attr.name);
