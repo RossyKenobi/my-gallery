@@ -145,11 +145,11 @@ try {
     <!-- Profile Hero Section -->
     <header class="profile-hero">
       {backgroundUrl ? (
-        <img src={backgroundUrl} alt="Profile Background" class="profile-hero-bg" id="profile-hero-bg-img" />
+        <img src={backgroundUrl} alt="Profile Background" class="profile-hero-bg" id="profile-hero-bg-img" fetchpriority="high" decoding="async" />
       ) : (
-        <img src="/images/hero_background.jpg" alt="Profile Background Default" class="profile-hero-bg" id="profile-hero-bg-img" />
+        <img src="/images/hero_background.jpg" alt="Profile Background Default" class="profile-hero-bg" id="profile-hero-bg-img" fetchpriority="high" decoding="async" />
       )}
-      <div class="profile-hero-content" style="padding-top: 180px;">
+      <div class="profile-hero-content" style="padding-top: clamp(5.5rem, 18vh, 180px);">
         <h1 class="hero-title" id="profile-title-edit" contenteditable={isOwner ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={isOwner ? "cursor: text;" : ""}>{pageTitle}</h1>
         <p class="hero-subtitle" id="profile-subtitle-edit" contenteditable={isOwner ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={isOwner ? "cursor: text;" : ""}>{pageSubtitle}</p>
       </div>
@@ -308,6 +308,13 @@ try {
         .profile-actions-bar {
           padding: 0.75rem 1.5rem;
         }
+        .profile-hero .hero-title {
+          width: auto;
+          max-width: 90vw;
+          white-space: normal;
+          text-wrap: balance;
+          font-size: clamp(2.25rem, 10.5vw, 4rem);
+        }
       }
     </style>
 
@@ -387,29 +394,67 @@ try {
         // Text editing logic
         const titleEl = document.getElementById('profile-title-edit');
         const subtitleEl = document.getElementById('profile-subtitle-edit');
-        let textTimeout: any;
+        let textTimeout: ReturnType<typeof setTimeout> | null = null;
+        let isTextDirty = false;
+        let saveSeq = 0;
+        let toastHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const flashSaveToast = (message: string, isError = false) => {
+          const toast = document.getElementById('system-toast');
+          const toastText = document.getElementById('system-toast-text');
+          if (!toast || !toastText) return;
+          toastText.textContent = message;
+          toast.classList.toggle('is-error', isError);
+          toast.classList.add('visible');
+          if (toastHideTimer) clearTimeout(toastHideTimer);
+          toastHideTimer = setTimeout(() => {
+            toast.classList.remove('visible', 'is-error');
+          }, isError ? 3000 : 1800);
+        };
+
+        const flushProfileText = async () => {
+          if (!isTextDirty || !titleEl || !subtitleEl) return;
+          if (textTimeout) {
+            clearTimeout(textTimeout);
+            textTimeout = null;
+          }
+          isTextDirty = false;
+          const mySeq = ++saveSeq;
+          try {
+            const res = await fetch('/api/user/profile', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                title: titleEl.innerText.trim(),
+                subtitle: subtitleEl.innerText.trim()
+              })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (mySeq === saveSeq) flashSaveToast('Saved');
+          } catch (e) {
+            console.error('Failed to save profile text', e);
+            if (mySeq === saveSeq) {
+              isTextDirty = true;
+              flashSaveToast('Failed to save changes', true);
+            }
+          }
+        };
 
         const handleTextChange = () => {
-          clearTimeout(textTimeout);
-          textTimeout = setTimeout(async () => {
-            if (!titleEl || !subtitleEl) return;
-            try {
-              await fetch('/api/user/profile', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  title: titleEl.innerText.trim(),
-                  subtitle: subtitleEl.innerText.trim()
-                })
-              });
-            } catch (e) {
-              console.error('Failed to save profile text', e);
-            }
-          }, 800);
+          isTextDirty = true;
+          if (textTimeout) clearTimeout(textTimeout);
+          textTimeout = setTimeout(flushProfileText, 800);
         };
 
         titleEl?.addEventListener('input', handleTextChange);
         subtitleEl?.addEventListener('input', handleTextChange);
+        titleEl?.addEventListener('blur', flushProfileText);
+        subtitleEl?.addEventListener('blur', flushProfileText);
+        window.addEventListener('beforeunload', (e) => {
+          if (isTextDirty) {
+            e.preventDefault();
+          }
+        });
         
         const preventEnter = (e: KeyboardEvent) => {
           if (e.key === 'Enter') {

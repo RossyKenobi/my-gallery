@@ -653,31 +653,6 @@ body.is-editing .sortable-ghost .gallery-item {
   transform: scale(1) !important;
 }
 
-/* Instagram Embed Overrides */
-.embed-wrapper {
-  background: transparent;
-  box-shadow: none;
-  border-radius: 0;
-}
-
-.embed-wrapper:hover {
-  transform: none;
-  box-shadow: none;
-}
-
-.embed-item {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  background: transparent;
-  box-shadow: none;
-}
-
-.embed-wrapper iframe {
-  width: 100% !important;
-  border-radius: 24px !important;
-}
-
 /* Contact Section */
 .contact-section {
   padding: 4rem 4rem 2rem;

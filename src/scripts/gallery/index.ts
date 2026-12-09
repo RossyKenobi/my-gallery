@@ -245,7 +245,7 @@ function createGalleryItemHTML(post: any): string {
         </button>` : '';
 
   const lqipStyle = lqip ? `background-image: url('${lqip}'); background-size: cover; background-position: center;` : '';
-  const srcset = (thumbnail !== mainUrl) ? `srcset="${escapeHTML(thumbnail)} 640w, ${escapeHTML(mainUrl)} 2400w" sizes="(max-width: 600px) 100vw, 33vw"` : '';
+  const srcset = (thumbnail !== mainUrl) ? `srcset="${escapeHTML(thumbnail)} 640w, ${escapeHTML(mainUrl)} 2400w" sizes="(max-width: 639px) calc(100vw - 2rem), min(46vw, 840px)"` : '';
 
   return `
     <div class="gallery-item-wrapper ${orientationClass} ${hideClass}" data-id="${escapeHTML(post.id)}" data-images="${imagesData}" data-caption="${captionData}" data-author="${authorData}" data-owner-username="${ownerUsernameData}" data-needs-check="${isPortrait === undefined}">
@@ -315,7 +315,7 @@ function createExpandedItemHTML(photo: any): string {
   const thumbnail = safeUrl(photo.thumbnail_url) || photoUrl;
   const lqip = safeLqip(photo.lqip || '');
   const lqipStyle = lqip ? `background-image: url('${lqip}'); background-size: cover; background-position: center;` : '';
-  const srcset = (thumbnail !== photoUrl) ? `srcset="${escapeHTML(thumbnail)} 640w, ${escapeHTML(photoUrl)} 2400w" sizes="(max-width: 600px) 100vw, 33vw"` : '';
+  const srcset = (thumbnail !== photoUrl) ? `srcset="${escapeHTML(thumbnail)} 640w, ${escapeHTML(photoUrl)} 2400w" sizes="(max-width: 639px) calc(100vw - 2rem), min(46vw, 840px)"` : '';
   
   const orientationClass = photo.isPortrait === true ? 'is-portrait' : 'is-landscape';
   const displayAuthor = (photo.author || photo.owner_username || '').trim();
@@ -391,8 +391,8 @@ function attachExpandedListeners() {
     });
   });
 
-  // PhotoSwipe: single image only
-  document.querySelectorAll('.gallery-item-wrapper').forEach((wrapper: any) => {
+  // PhotoSwipe: browse across all expanded photos seamlessly
+  document.querySelectorAll('.gallery-item-wrapper').forEach((wrapper: any, fallbackIdx: number) => {
     wrapper.addEventListener('click', (e: Event) => {
       if (document.body.classList.contains('is-editing')) {
         if ((e.target as HTMLElement).closest('.delete-btn')) return;
@@ -400,11 +400,39 @@ function attachExpandedListeners() {
       }
       e.preventDefault();
       if (document.body.classList.contains('is-swiping')) return;
-      const src = wrapper.querySelector('.gallery-item')?.getAttribute('data-pswp-src') || wrapper.querySelector('img')?.src;
-      if (!src) return;
+
+      const clickedPhotoId = wrapper.getAttribute('data-photo-id') || '';
+      const pswpItems = state.expandedPhotos
+        .map((photo: any) => {
+          const itemSrc = safeUrl(photo.url);
+          if (!itemSrc) return null;
+          const displayAuthor = (photo.author || photo.owner_username || '').trim();
+          return {
+            src: itemSrc,
+            width: 0,
+            height: 0,
+            alt: photo.caption || (displayAuthor ? `Photo by ${displayAuthor}` : 'Photo'),
+            isExpandedSlide: true,
+            stackId: photo.stackId || '',
+            photoId: String(photo.photoId || ''),
+            caption: photo.caption || '',
+            author: photo.author || '',
+            ownerUsername: photo.owner_username || '',
+          };
+        })
+        .filter(Boolean) as any[];
+
+      if (pswpItems.length === 0) return;
+
+      let startIndex = clickedPhotoId
+        ? pswpItems.findIndex((item) => item.photoId === clickedPhotoId)
+        : fallbackIdx;
+      if (startIndex < 0) startIndex = Math.max(0, Math.min(fallbackIdx, pswpItems.length - 1));
 
       const pswp = new PhotoSwipe({
-        dataSource: [{ src, width: 0, height: 0 }],
+        dataSource: pswpItems,
+        index: startIndex,
+        spacing: window.innerWidth > 768 ? -0.35 : 0.05,
         closeSVG: '<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
         zoomSVG: '<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line class="pswp__zoom-icn-bar-v" x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>',
         arrowPrevSVG: '<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>',
@@ -414,6 +442,22 @@ function attachExpandedListeners() {
           return { top: 40, bottom: 80, left: pad, right: pad };
         }
       });
+
+      const adjustSpacing = () => {
+        if (window.innerWidth <= 768) return;
+        if (!(pswp as any).currSlide || !(pswp as any).currSlide.data || !(pswp as any).currSlide.data.width) return;
+        const ratio = (pswp as any).currSlide.data.width / (pswp as any).currSlide.data.height;
+        let newSpacing = -0.40;
+        if (ratio < 0.8) newSpacing = -0.65;
+        else if (ratio < 1.2) newSpacing = -0.45;
+        if (pswp.options.spacing !== newSpacing) {
+          pswp.options.spacing = newSpacing;
+          pswp.updateSize(false);
+        }
+      };
+
+      pswp.on('change', adjustSpacing);
+      pswp.on('firstUpdate', adjustSpacing);
       registerPhotoSwipeUI(pswp, wrapper);
       pswp.on('gettingData', (ev: any) => {
         const item = ev.data;
@@ -421,7 +465,9 @@ function attachExpandedListeners() {
         const img = new Image();
         img.onload = () => {
           item.width = img.naturalWidth; item.height = img.naturalHeight;
-          pswp.refreshSlideContent(ev.index); pswp.updateSize(true);
+          pswp.refreshSlideContent(ev.index);
+          if (ev.index === pswp.currIndex) adjustSpacing();
+          pswp.updateSize(true);
         };
         img.src = item.src;
       });
@@ -724,23 +770,52 @@ function openMiniGallery(wrapper: HTMLElement) {
 
 // --- PhotoSwipe ---
 function registerPhotoSwipeUI(pswp: any, wrapper: HTMLElement, defaultCaption?: string) {
-  const stackId = wrapper.getAttribute('data-id') || wrapper.getAttribute('data-stack-id') || '';
+  const getSlideMeta = (pswpInstance: any) => {
+    const slideData = pswpInstance?.currSlide?.data;
+    if (slideData && slideData.isExpandedSlide) {
+      return {
+        isExpandedSlide: true,
+        stackId: String(slideData.stackId || ''),
+        photoId: String(slideData.photoId || ''),
+        caption: String(slideData.caption || ''),
+        author: String(slideData.author || ''),
+        ownerUsername: String(slideData.ownerUsername || ''),
+      };
+    }
+    return {
+      isExpandedSlide: false,
+      stackId: wrapper.getAttribute('data-id') || wrapper.getAttribute('data-stack-id') || '',
+      photoId: '',
+      caption: defaultCaption !== undefined ? defaultCaption : wrapper.getAttribute('data-caption') || '',
+      author: wrapper.getAttribute('data-author') || '',
+      ownerUsername: wrapper.getAttribute('data-owner-username') || '',
+    };
+  };
+
   const updateDeepLink = () => {
-    if (!stackId) return;
+    const meta = getSlideMeta(pswp);
+    if (!meta.stackId) return;
     const url = new URL(window.location.href);
-    url.searchParams.set('p', stackId);
-    const idx = pswp.currIndex || 0;
-    if (idx > 0) url.searchParams.set('i', String(idx));
-    else url.searchParams.delete('i');
+    url.searchParams.set('p', meta.stackId);
+    if (meta.isExpandedSlide && meta.photoId) {
+      url.searchParams.set('photo', meta.photoId);
+      url.searchParams.delete('i');
+    } else {
+      url.searchParams.delete('photo');
+      const idx = pswp.currIndex || 0;
+      if (idx > 0) url.searchParams.set('i', String(idx));
+      else url.searchParams.delete('i');
+    }
     window.history.replaceState(null, '', url.toString());
   };
   pswp.on('firstUpdate', updateDeepLink);
   pswp.on('change', updateDeepLink);
   pswp.on('close', () => {
     const url = new URL(window.location.href);
-    if (url.searchParams.has('p') || url.searchParams.has('i')) {
+    if (url.searchParams.has('p') || url.searchParams.has('i') || url.searchParams.has('photo')) {
       url.searchParams.delete('p');
       url.searchParams.delete('i');
+      url.searchParams.delete('photo');
       window.history.replaceState(null, '', url.toString());
     }
   });
@@ -751,9 +826,10 @@ function registerPhotoSwipeUI(pswp: any, wrapper: HTMLElement, defaultCaption?: 
       name: 'custom-caption', order: 9, isButton: false, appendTo: 'root', html: '',
       onInit: (el: HTMLElement, pswpInstance: any) => {
         pswpInstance.on('change', () => {
-          const currentAuthor = wrapper.getAttribute('data-author');
-          const currentOwnerUsername = wrapper.getAttribute('data-owner-username');
-          const captionStr = defaultCaption !== undefined ? defaultCaption : wrapper.getAttribute('data-caption') || '';
+          const meta = getSlideMeta(pswpInstance);
+          const currentAuthor = meta.author;
+          const currentOwnerUsername = meta.ownerUsername;
+          const captionStr = meta.caption;
           const displayAuthor = (currentAuthor && currentAuthor.trim() !== '') ? currentAuthor.trim() : (currentOwnerUsername ? currentOwnerUsername.trim() : '');
 
           // Build with text nodes only: caption/author are user content (GA-04)
@@ -789,8 +865,8 @@ function registerPhotoSwipeUI(pswp: any, wrapper: HTMLElement, defaultCaption?: 
     pswp.ui!.registerElement({
       name: 'photographer', order: 10, isButton: true, tagName: 'button', title: 'Author Profile',
       html: '<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>',
-      onClick: (e: Event) => {
-        const username = wrapper.getAttribute('data-owner-username');
+      onClick: (_e: Event, _el: HTMLElement, pswpInstance: any) => {
+        const username = getSlideMeta(pswpInstance).ownerUsername;
         if (username) window.location.href = `/u/${username.trim().toLowerCase()}`;
         else alert('Photographer profile not available.');
       }
@@ -1193,7 +1269,7 @@ export function initGallery(config: GalleryConfig) {
   state.cancelBtn?.addEventListener('click', () => {
     const orderNodes = Array.from(document.querySelectorAll('.gallery-item-wrapper'));
     const currentOrder = orderNodes.map(node => (state.isExpanded ? node.getAttribute('data-photo-id') : node.getAttribute('data-id')) || '');
-    if (currentOrder.join(',') !== state.initialOrder.join(',') || state.pendingDeletedStackIds.length > 0 || state.pendingDeletedPhotoIds.length > 0) {
+    if (currentOrder.join(',') !== state.initialOrder.join(',') || state.pendingDeletedStackIds.length > 0 || state.pendingDeletedPhotoIds.length > 0 || state.hiddenStatusChanged) {
       state.pendingAction = 'DISCARD_EDITS';
       openModal(state.confirmDiscardModal);
     } else {
@@ -1662,12 +1738,26 @@ export function initGallery(config: GalleryConfig) {
     // Open deep-linked album/slide if ?p=<stackId> is present in URL (GA-28)
     const params = new URLSearchParams(window.location.search);
     const deepPostId = params.get('p');
-    if (deepPostId) {
+    const deepPhotoId = params.get('photo');
+    if (deepPostId || deepPhotoId) {
       const deepIndex = parseInt(params.get('i') || '0', 10) || 0;
-      const selector = state.isExpanded
-        ? `.gallery-item-wrapper[data-stack-id="${CSS.escape(deepPostId)}"]`
-        : `.gallery-item-wrapper[data-id="${CSS.escape(deepPostId)}"]`;
-      const targetWrapper = document.querySelector<HTMLElement>(selector);
+      let targetWrapper: HTMLElement | null = null;
+      if (state.isExpanded) {
+        if (deepPhotoId) {
+          targetWrapper = document.querySelector<HTMLElement>(
+            `.gallery-item-wrapper[data-photo-id="${CSS.escape(deepPhotoId)}"]`
+          );
+        }
+        if (!targetWrapper && deepPostId) {
+          targetWrapper = document.querySelector<HTMLElement>(
+            `.gallery-item-wrapper[data-stack-id="${CSS.escape(deepPostId)}"]`
+          );
+        }
+      } else if (deepPostId) {
+        targetWrapper = document.querySelector<HTMLElement>(
+          `.gallery-item-wrapper[data-id="${CSS.escape(deepPostId)}"]`
+        );
+      }
       if (targetWrapper) {
         if (state.isExpanded) {
           targetWrapper.click();
@@ -1686,10 +1776,13 @@ export function initGallery(config: GalleryConfig) {
       const overlays = document.querySelectorAll<HTMLElement>('.modal-overlay.active');
       const top = overlays[overlays.length - 1];
       if (top && top.id !== 'progress-modal') {
+        if (top.id === 'custom-signup-modal') {
+          window.dispatchEvent(new CustomEvent('close-signup-modal'));
+          return;
+        }
         const cancelButtons: Record<string, string> = {
           'mini-gallery-modal': 'close-mini-gallery', // keeps the "discard changes?" confirmation
           'invite-modal': 'cancel-invite-btn', // also clears #invite from the URL
-          'custom-signup-modal': 'close-signup-btn',
         };
         const cancelBtn = cancelButtons[top.id] ? document.getElementById(cancelButtons[top.id]) : null;
         if (cancelBtn) cancelBtn.click();
@@ -1697,10 +1790,10 @@ export function initGallery(config: GalleryConfig) {
       }
     }
 
-    // Enter triggers click on focused gallery item
+    // Enter triggers click only on non-native interactive gallery items (native <a>/<button> already handle Enter)
     if (e.key === 'Enter') {
       const activeEl = document.activeElement;
-      if (activeEl && activeEl.classList.contains('gallery-item')) {
+      if (activeEl && activeEl.classList.contains('gallery-item') && activeEl.tagName !== 'A' && activeEl.tagName !== 'BUTTON') {
         (activeEl as HTMLElement).click();
       }
     }

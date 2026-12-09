@@ -99,14 +99,6 @@
   border-color: rgba(255, 255, 255, 0.4);
 }
 
-.mod.gallery-bottom-bar {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 0 4.5vw;
-  margin-top: 1rem;
-}
 #edit-actions {
   display: flex;
   gap: 1.5rem; /* Desktop and iPad maintain large gaps */
@@ -297,15 +289,6 @@
   outline: none;
   border-color: rgba(255, 255, 255, 0.4);
 }
-.embed-item .instagram-media {
-  margin: 0 !important;
-  max-width: 100% !important;
-  width: 100% !important;
-  border-radius: 0 !important; /* Square sharp corners */
-  box-shadow: none !important; /* Absolute flat minimal */
-  background: transparent !important; /* Blends into dark background */
-  border: 1px solid rgba(255,255,255,0.1) !important; /* Subtle frame */
-}
 html {
   scroll-behavior: smooth;
 }
@@ -352,7 +335,7 @@ html {
   background: transparent;
   border: none;
   color: #e11d48;
-  font-family: 'Inter', sans-serif;
+  font-family: 'Montserrat', sans-serif;
   font-size: 0.85rem;
   font-weight: 500;
   letter-spacing: 0.1em;

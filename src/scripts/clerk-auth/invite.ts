@@ -162,12 +162,15 @@ export function initClerkSignInAndInvite() {
     }
   }
 
-  document.getElementById('close-signup-btn')?.addEventListener('click', () => {
+  const closeSignupModalCleanly = () => {
     clearSignupWatch();
     const signupModal = document.getElementById('custom-signup-modal');
     closeModal(signupModal);
     originalPushState.call(history, '', document.title, window.location.pathname + window.location.search);
-  });
+  };
+
+  document.getElementById('close-signup-btn')?.addEventListener('click', closeSignupModalCleanly);
+  window.addEventListener('close-signup-modal', closeSignupModalCleanly);
 
   cancelInviteBtn?.addEventListener('click', () => {
     clearSignupWatch();

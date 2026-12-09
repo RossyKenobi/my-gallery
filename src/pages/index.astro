@@ -142,7 +142,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
 
     <!-- Full-Screen Hero Section -->
     <header class="hero-section">
-      <img src={siteBackground} alt="Hero Photography" class="hero-bg" id="hero-bg-img" />
+      <img src={siteBackground} alt="Hero Photography" class="hero-bg" id="hero-bg-img" fetchpriority="high" decoding="async" />
       <div class="hero-content" style="pointer-events: none;">
         <h1 class="hero-title" id="site-title-edit" contenteditable={isCurrentUserAdmin ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={(isCurrentUserAdmin ? "cursor: text; " : "") + "pointer-events: auto;"}>{siteTitle}</h1>
         <p class="hero-subtitle" id="site-subtitle-edit" contenteditable={isCurrentUserAdmin ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={(isCurrentUserAdmin ? "cursor: text; " : "") + "pointer-events: auto;"}>{siteSubtitle}</p>
@@ -166,7 +166,6 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
       currentUsername={currentUsername}
     />
 
-    <div class="gallery-divider"></div>
     <section id="about" class="about-section">
       <div class="about-content" id="site-about-edit" contenteditable={isCurrentUserAdmin ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={(isCurrentUserAdmin ? "cursor: text; " : "") + "position: relative; z-index: 10;"}>{siteAbout}</div>
     </section>
@@ -182,7 +181,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
           </div>
           <div class="contact-item">
             <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
-            <a href="https://instagram.com/theonlyyff" target="_blank">@THEONLYYFF</a>
+            <a href="https://instagram.com/theonlyyff" target="_blank" rel="noopener noreferrer">@THEONLYYFF</a>
           </div>
         </div>
       </div>
@@ -354,31 +353,70 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
         const titleEl = document.getElementById('site-title-edit');
         const subtitleEl = document.getElementById('site-subtitle-edit');
         const aboutEl = document.getElementById('site-about-edit');
-        let textTimeout: any;
+        let textTimeout: ReturnType<typeof setTimeout> | null = null;
+        let isTextDirty = false;
+        let saveSeq = 0;
+        let toastHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const flashSaveToast = (message: string, isError = false) => {
+          const toast = document.getElementById('system-toast');
+          const toastText = document.getElementById('system-toast-text');
+          if (!toast || !toastText) return;
+          toastText.textContent = message;
+          toast.classList.toggle('is-error', isError);
+          toast.classList.add('visible');
+          if (toastHideTimer) clearTimeout(toastHideTimer);
+          toastHideTimer = setTimeout(() => {
+            toast.classList.remove('visible', 'is-error');
+          }, isError ? 3000 : 1800);
+        };
+
+        const flushSiteText = async () => {
+          if (!isTextDirty || !titleEl || !subtitleEl) return;
+          if (textTimeout) {
+            clearTimeout(textTimeout);
+            textTimeout = null;
+          }
+          isTextDirty = false;
+          const mySeq = ++saveSeq;
+          try {
+            const res = await fetch('/api/site-settings', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                title: titleEl.innerText.trim(),
+                subtitle: subtitleEl.innerText.trim(),
+                about: aboutEl ? aboutEl.innerText.trim() : undefined
+              })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (mySeq === saveSeq) flashSaveToast('Saved');
+          } catch (e) {
+            console.error('Failed to save site text', e);
+            if (mySeq === saveSeq) {
+              isTextDirty = true;
+              flashSaveToast('Failed to save changes', true);
+            }
+          }
+        };
 
         const handleTextChange = () => {
-          clearTimeout(textTimeout);
-          textTimeout = setTimeout(async () => {
-            if (!titleEl || !subtitleEl) return;
-            try {
-              await fetch('/api/site-settings', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  title: titleEl.innerText.trim(),
-                  subtitle: subtitleEl.innerText.trim(),
-                  about: aboutEl ? aboutEl.innerText.trim() : undefined
-                })
-              });
-            } catch (e) {
-              console.error('Failed to save site text', e);
-            }
-          }, 800);
+          isTextDirty = true;
+          if (textTimeout) clearTimeout(textTimeout);
+          textTimeout = setTimeout(flushSiteText, 800);
         };
 
         titleEl?.addEventListener('input', handleTextChange);
         subtitleEl?.addEventListener('input', handleTextChange);
         aboutEl?.addEventListener('input', handleTextChange);
+        titleEl?.addEventListener('blur', flushSiteText);
+        subtitleEl?.addEventListener('blur', flushSiteText);
+        aboutEl?.addEventListener('blur', flushSiteText);
+        window.addEventListener('beforeunload', (e) => {
+          if (isTextDirty) {
+            e.preventDefault();
+          }
+        });
         
         const preventEnter = (e: KeyboardEvent) => {
           if (e.key === 'Enter') {
