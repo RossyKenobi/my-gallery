@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { sql } from '../../lib/db';
 import { isAdmin, requireRegisteredUser } from '../../lib/auth';
-import { isValidStackId } from '../../lib/validate';
+import { cleanCategory, isValidStackId, isValidUnlistedToken } from '../../lib/validate';
 
 export const prerender = false;
 
@@ -10,6 +10,8 @@ export interface GalleryQueryOptions {
   isAdmin?: boolean;
   includeGlobalHidden?: boolean;
   includeHidden?: boolean;
+  unlistedStackId?: string | null;
+  unlistedKey?: string | null;
 }
 
 export async function getGalleryData(
@@ -20,35 +22,54 @@ export async function getGalleryData(
   const viewerId = options.viewerId || null;
   const adminFlag = Boolean(options.isAdmin);
   const includeGlobalHidden = options.includeGlobalHidden ?? adminFlag;
-  const includeHidden = options.includeHidden ?? (adminFlag || Boolean(ownerFilter && viewerId === ownerFilter));
+  const isOwnerView = Boolean(ownerFilter && viewerId === ownerFilter);
+  const includeHidden = options.includeHidden ?? (adminFlag || isOwnerView);
+  const unlistedStackId = isValidStackId(options.unlistedStackId) ? options.unlistedStackId : null;
+  const unlistedKey = isValidUnlistedToken(options.unlistedKey) ? options.unlistedKey : null;
 
   let rows;
   if (ownerFilter) {
+    const includeAllUnlisted = adminFlag || isOwnerView;
     rows = await sql`
       SELECT
-        s.id, s.caption, s.author, s.category,
+        s.id, s.caption, s.author, s.category, s.unlisted_token,
         s.is_portrait, s.hidden, s.is_hidden_from_global, s.sort_order, s.personal_sort_order, s.owner_clerk_id,
         u.username AS owner_username,
-        p.id AS photo_id, p.image_url AS photo_url, p.thumbnail_url, p.lqip, p.sort_order AS photo_sort_order, p.expanded_sort_order, p.is_portrait AS photo_is_portrait
+        p.id AS photo_id, p.image_url AS photo_url, p.thumbnail_url, p.lqip,
+        p.sort_order AS photo_sort_order, p.expanded_sort_order,
+        p.is_portrait AS photo_is_portrait, p.width AS photo_width, p.height AS photo_height
       FROM stacks s
       LEFT JOIN photos p ON p.stack_id = s.id
       LEFT JOIN users u ON s.owner_clerk_id = u.clerk_id
       WHERE s.owner_clerk_id = ${ownerFilter}
         AND (${includeHidden} OR NOT COALESCE(s.hidden, false))
+        AND (
+          s.unlisted_token IS NULL
+          OR ${includeAllUnlisted}
+          OR (${unlistedStackId !== null && unlistedKey !== null} AND s.id = ${unlistedStackId} AND s.unlisted_token = ${unlistedKey})
+        )
       ORDER BY s.sort_order ASC, p.sort_order ASC
     `;
   } else {
+    // Global main exhibition: unlisted albums stay out of the public collective grid
+    // unless explicitly unlocked via matching (?p=<id>&k=<token>).
     rows = await sql`
       SELECT
-        s.id, s.caption, s.author, s.category,
+        s.id, s.caption, s.author, s.category, s.unlisted_token,
         s.is_portrait, s.hidden, s.is_hidden_from_global, s.sort_order, s.personal_sort_order, s.owner_clerk_id,
         u.username AS owner_username,
-        p.id AS photo_id, p.image_url AS photo_url, p.thumbnail_url, p.lqip, p.sort_order AS photo_sort_order, p.is_portrait AS photo_is_portrait
+        p.id AS photo_id, p.image_url AS photo_url, p.thumbnail_url, p.lqip,
+        p.sort_order AS photo_sort_order,
+        p.is_portrait AS photo_is_portrait, p.width AS photo_width, p.height AS photo_height
       FROM stacks s
       LEFT JOIN photos p ON p.stack_id = s.id
       LEFT JOIN users u ON s.owner_clerk_id = u.clerk_id
       WHERE (${includeHidden} OR NOT COALESCE(s.hidden, false))
         AND (${includeGlobalHidden} OR NOT COALESCE(s.is_hidden_from_global, false))
+        AND (
+          s.unlisted_token IS NULL
+          OR (${unlistedStackId !== null && unlistedKey !== null} AND s.id = ${unlistedStackId} AND s.unlisted_token = ${unlistedKey})
+        )
       ORDER BY s.sort_order ASC, p.sort_order ASC
     `;
   }
@@ -57,11 +78,17 @@ export async function getGalleryData(
   for (const row of rows) {
     if (!stackMap.has(row.id)) {
       const canEdit = Boolean(adminFlag || (viewerId && row.owner_clerk_id === viewerId));
+      const isUnlisted = Boolean(row.unlisted_token);
+      const matchesKey = Boolean(
+        isUnlisted && unlistedStackId === row.id && unlistedKey && row.unlisted_token === unlistedKey
+      );
       stackMap.set(row.id, {
         id: row.id,
         caption: row.caption || '',
         author: row.author || '',
-        category: row.category || '',
+        category: cleanCategory(row.category),
+        isUnlisted,
+        unlistedToken: canEdit || matchesKey ? row.unlisted_token || null : null,
         isPortrait: row.is_portrait,
         hidden: row.hidden,
         is_hidden_from_global: row.is_hidden_from_global || false,
@@ -76,24 +103,19 @@ export async function getGalleryData(
       const stack = stackMap.get(row.id);
       const isFirst = stack.images.length === 0;
 
+      const baseImg: any = {
+        url: row.photo_url,
+        thumbnail_url: row.thumbnail_url,
+        lqip: isFirst ? row.lqip : undefined,
+        photoId: row.photo_id,
+        isPortrait: row.photo_is_portrait,
+        width: row.photo_width || 0,
+        height: row.photo_height || 0,
+      };
       if (sortMode === 'personal' && ownerFilter) {
-        stack.images.push({
-          url: row.photo_url,
-          thumbnail_url: row.thumbnail_url,
-          lqip: isFirst ? row.lqip : undefined,
-          photoId: row.photo_id,
-          expandedSortOrder: row.expanded_sort_order,
-          isPortrait: row.photo_is_portrait,
-        });
-      } else {
-        stack.images.push({
-          url: row.photo_url,
-          thumbnail_url: row.thumbnail_url,
-          lqip: isFirst ? row.lqip : undefined,
-          photoId: row.photo_id,
-          isPortrait: row.photo_is_portrait,
-        });
+        baseImg.expandedSortOrder = row.expanded_sort_order;
       }
+      stack.images.push(baseImg);
     }
   }
 
@@ -110,6 +132,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
   try {
     const ownerFilter = url.searchParams.get('owner');
     const sortMode = url.searchParams.get('sort');
+    const pParam = url.searchParams.get('p');
+    const kParam = url.searchParams.get('k');
     const auth = locals.auth();
     const viewerId = auth?.userId || null;
     const adminFlag = viewerId ? await isAdmin(viewerId) : false;
@@ -117,6 +141,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
     const results = await getGalleryData(ownerFilter, sortMode, {
       viewerId,
       isAdmin: adminFlag,
+      unlistedStackId: pParam,
+      unlistedKey: kParam,
     });
 
     return new Response(JSON.stringify(results), {

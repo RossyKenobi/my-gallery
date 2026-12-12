@@ -5,9 +5,26 @@ const PUBLIC_IMAGE_PREFIX = 'https://img.penumbrae.uk/';
 const LEGACY_IMAGE_PREFIX = '/images/posts/';
 const LQIP_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const UNLISTED_TOKEN_RE = /^[A-Za-z0-9_-]{12,64}$/;
 
 export function isValidStackId(id: unknown): id is string {
   return typeof id === 'string' && ID_RE.test(id);
+}
+
+export function isValidUnlistedToken(token: unknown): token is string {
+  return typeof token === 'string' && UNLISTED_TOKEN_RE.test(token);
+}
+
+export function cleanCategory(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const cleaned = val.replace(/[\u0000-\u001F\u007F]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!cleaned || cleaned.toLowerCase() === 'general') return '';
+  return cleaned;
+}
+
+function cleanDimension(val: unknown): number | null {
+  const num = typeof val === 'number' ? val : typeof val === 'string' && /^\d+$/.test(val) ? Number(val) : NaN;
+  return Number.isInteger(num) && num >= 1 && num <= 30000 ? num : null;
 }
 
 export function isValidImageUrl(url: unknown): url is string {
@@ -27,6 +44,8 @@ export interface CleanImage {
   thumbnail_url: string | null;
   lqip: string | null;
   isPortrait: boolean | null;
+  width: number | null;
+  height: number | null;
 }
 
 /**
@@ -43,12 +62,18 @@ export function cleanImage(img: unknown): CleanImage | null {
       : typeof rawPid === 'string' && /^\d+$/.test(rawPid)
       ? Number(rawPid)
       : null;
+  const width = cleanDimension(obj.width);
+  const height = cleanDimension(obj.height);
+  const explicitPortrait = typeof obj.isPortrait === 'boolean' ? obj.isPortrait : null;
+  const derivedPortrait = explicitPortrait !== null ? explicitPortrait : width && height ? height > width : null;
   return {
     photoId: parsedPid,
     url: obj.url,
     thumbnail_url: isValidImageUrl(obj.thumbnail_url) ? obj.thumbnail_url : null,
     lqip: typeof obj.lqip === 'string' && LQIP_RE.test(obj.lqip) ? obj.lqip : null,
-    isPortrait: typeof obj.isPortrait === 'boolean' ? obj.isPortrait : null,
+    isPortrait: derivedPortrait,
+    width,
+    height,
   };
 }
 

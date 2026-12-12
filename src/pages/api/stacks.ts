@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { nanoid } from 'nanoid';
 import { sql } from '../../lib/db';
 import { requireRegisteredUser } from '../../lib/auth';
-import { cleanImages } from '../../lib/validate';
+import { cleanCategory, cleanImages } from '../../lib/validate';
 
 export const prerender = false;
 
@@ -20,7 +20,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     }
 
     const body = await request.json();
-    const { caption, author, category, isPortrait, images } = body;
+    const { caption, author, category, unlisted, isPortrait, images } = body;
 
     // Generate stack ID on the server and verify insert succeeded before adding photos (GA-11)
     const stackId = `local-${Date.now()}-${nanoid(8)}`;
@@ -29,15 +29,19 @@ export const POST: APIRoute = async ({ request, locals }) => {
       return new Response(JSON.stringify({ error: 'Invalid image data' }), { status: 400 });
     }
 
+    const cleanedCat = cleanCategory(category);
+    const unlistedToken = unlisted === true ? nanoid(24) : null;
+
     // Atomic next sort_order via subquery
     const inserted = await sql`
-      INSERT INTO stacks (id, caption, author, category, is_portrait, hidden, sort_order, personal_sort_order, owner_clerk_id, created_at)
+      INSERT INTO stacks (id, caption, author, category, unlisted_token, is_portrait, hidden, sort_order, personal_sort_order, owner_clerk_id, created_at)
       VALUES (
         ${stackId},
-        ${caption || ''},
-        ${author || ''},
-        ${category || 'General'},
-        ${isPortrait || false},
+        ${typeof caption === 'string' ? caption : ''},
+        ${typeof author === 'string' ? author : ''},
+        ${cleanedCat},
+        ${unlistedToken},
+        ${Boolean(isPortrait)},
         false,
         (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM stacks),
         (SELECT COALESCE(MAX(personal_sort_order), -1) + 1 FROM stacks WHERE owner_clerk_id = ${auth.userId}),
@@ -56,12 +60,21 @@ export const POST: APIRoute = async ({ request, locals }) => {
     for (let i = 0; i < cleanedImages.length; i++) {
       const imgObj = cleanedImages[i];
       await sql`
-        INSERT INTO photos (stack_id, image_url, thumbnail_url, lqip, is_portrait, sort_order, created_at)
-        VALUES (${stackId}, ${imgObj.url}, ${imgObj.thumbnail_url}, ${imgObj.lqip}, ${imgObj.isPortrait}, ${i}, NOW())
+        INSERT INTO photos (stack_id, image_url, thumbnail_url, lqip, is_portrait, width, height, sort_order, created_at)
+        VALUES (${stackId}, ${imgObj.url}, ${imgObj.thumbnail_url}, ${imgObj.lqip}, ${imgObj.isPortrait}, ${imgObj.width}, ${imgObj.height}, ${i}, NOW())
       `;
     }
 
-    return new Response(JSON.stringify({ success: true, db_id: stackId }), { status: 201 });
+    return new Response(
+      JSON.stringify({
+        success: true,
+        db_id: stackId,
+        category: cleanedCat,
+        isUnlisted: Boolean(unlistedToken),
+        unlistedToken,
+      }),
+      { status: 201 }
+    );
   } catch (err: any) {
     console.error('Stack creation error:', err);
     return new Response(JSON.stringify({ error: err.message }), { status: 500 });

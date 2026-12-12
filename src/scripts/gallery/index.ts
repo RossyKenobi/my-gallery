@@ -95,7 +95,7 @@ function renderLocalPreviewGrid() {
         if (idx === state.pendingUploadFiles.length - 1) {
            const addBtn = document.getElementById('local-add-more-btn');
            if (addBtn) {
-             addBtn.className = `mini-gallery-item ${isPortrait ? 'is-portrait' : 'is-landscape'}`;
+             addBtn.className = `mini-gallery-item ${isPortrait ? 'is-portrait' : 'is-landscape'} add-more-btn-cell`;
            }
         }
       };
@@ -110,7 +110,7 @@ function renderLocalPreviewGrid() {
 
     const addDiv = document.createElement('div');
     addDiv.id = 'local-add-more-btn';
-    addDiv.className = 'mini-gallery-item is-landscape';
+    addDiv.className = 'mini-gallery-item is-landscape add-more-btn-cell';
     addDiv.style.border = '1px dashed rgba(255, 255, 255, 0.4)';
     addDiv.style.backgroundColor = 'transparent';
     addDiv.style.cursor = 'pointer';
@@ -194,6 +194,141 @@ function safeLqip(lqip: string): string {
   return lqip && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(lqip) ? lqip : '';
 }
 
+const LOCK_SVG_12 = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" ry="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>`;
+
+function buildPrivateStackUrl(stackId: string, unlistedToken: string, ownerUsername?: string): string {
+  const slug = (ownerUsername || (window as any).__AUTH__?.username || '').trim().toLowerCase();
+  const basePath = slug ? `/u/${encodeURIComponent(slug)}` : window.location.pathname;
+  const u = new URL(basePath, window.location.origin);
+  u.searchParams.set('p', stackId);
+  u.searchParams.set('k', unlistedToken);
+  return u.toString();
+}
+
+async function copyTextWithToast(text: string, toastMessage = 'Link copied to clipboard') {
+  try {
+    await navigator.clipboard.writeText(text);
+    const toast = document.getElementById('system-toast');
+    const toastText = document.getElementById('system-toast-text');
+    if (toast && toastText) {
+      toastText.textContent = toastMessage;
+      toast.classList.remove('is-error');
+      toast.classList.add('visible');
+      setTimeout(() => toast.classList.remove('visible'), 2200);
+    } else {
+      showSystemToast(toastMessage);
+    }
+  } catch (err) {
+    console.error('Copy failed:', err);
+    showSystemToast('Failed to copy link', true);
+  }
+}
+
+function matchesSeriesFilter(post: any): boolean {
+  if (state.isEditMode || !state.activeSeriesFilter || state.activeSeriesFilter === 'ALL') {
+    return true;
+  }
+  if (state.activeSeriesFilter === '__UNLISTED__') {
+    return Boolean(post.isUnlisted);
+  }
+  const cat = String(post.category || '').trim().toLowerCase();
+  return cat === state.activeSeriesFilter.toLowerCase();
+}
+
+function renderSeriesFilterBar() {
+  const bar = document.getElementById('series-filter-bar');
+  if (!bar) return;
+
+  const basePosts = state.allPosts.filter(
+    (p: any) => !p.hidden && !state.pendingDeletedStackIds.includes(p.id)
+  );
+  const canSeeUnlisted = Boolean(state.galleryConfig?.isAdmin || state.galleryConfig?.isOwner);
+
+  const categoryMap = new Map<string, string>(); // lower -> display label
+  let uncategorizedPublicCount = 0;
+  let unlistedCount = 0;
+
+  for (const post of basePosts) {
+    if (post.isUnlisted) {
+      if (canSeeUnlisted) unlistedCount++;
+    }
+    const rawCat = String(post.category || '').trim();
+    if (rawCat && rawCat.toLowerCase() !== 'general') {
+      const lower = rawCat.toLowerCase();
+      if (!categoryMap.has(lower)) {
+        categoryMap.set(lower, rawCat);
+      }
+    } else if (!post.isUnlisted) {
+      uncategorizedPublicCount++;
+    }
+  }
+
+  const categories = [...categoryMap.entries()];
+  const shouldShow =
+    categories.length >= 2 ||
+    (categories.length === 1 && uncategorizedPublicCount > 0) ||
+    (unlistedCount > 0 && basePosts.length > unlistedCount);
+
+  if (!shouldShow) {
+    state.activeSeriesFilter = 'ALL';
+    bar.innerHTML = '';
+    bar.classList.add('hidden');
+    return;
+  }
+
+  // Reset active filter if its category no longer exists
+  if (
+    state.activeSeriesFilter !== 'ALL' &&
+    !(state.activeSeriesFilter === '__UNLISTED__' && unlistedCount > 0) &&
+    !categoryMap.has(state.activeSeriesFilter.toLowerCase())
+  ) {
+    state.activeSeriesFilter = 'ALL';
+  }
+
+  bar.classList.remove('hidden');
+  bar.classList.toggle('is-disabled', state.isEditMode);
+  bar.replaceChildren();
+
+  const makePill = (label: string, filterKey: string, opts?: { isUnlistedPill?: boolean }) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'series-pill';
+    if (opts?.isUnlistedPill) btn.classList.add('unlisted-pill');
+    const isActive =
+      state.activeSeriesFilter.toLowerCase() === filterKey.toLowerCase();
+    if (isActive) btn.classList.add('active');
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(isActive));
+
+    if (opts?.isUnlistedPill) {
+      btn.innerHTML = `${LOCK_SVG_12}<span>${escapeHTML(label)}</span>`;
+    } else {
+      btn.textContent = label;
+    }
+
+    btn.addEventListener('click', () => {
+      if (state.isEditMode) return;
+      if (state.activeSeriesFilter.toLowerCase() === filterKey.toLowerCase()) return;
+      state.activeSeriesFilter = filterKey;
+      renderSeriesFilterBar();
+      if (state.isExpanded) {
+        renderExpandedGallery();
+      } else {
+        renderGallery();
+      }
+    });
+    return btn;
+  };
+
+  bar.appendChild(makePill('All', 'ALL'));
+  for (const [lower, display] of categories) {
+    bar.appendChild(makePill(display, lower));
+  }
+  if (unlistedCount > 0) {
+    bar.appendChild(makePill('Unlisted', '__UNLISTED__', { isUnlistedPill: true }));
+  }
+}
+
 // --- Gallery Rendering ---
 function createGalleryItemHTML(post: any): string {
   const images = post.images || [];
@@ -246,13 +381,34 @@ function createGalleryItemHTML(post: any): string {
 
   const lqipStyle = lqip ? `background-image: url('${lqip}'); background-size: cover; background-position: center;` : '';
   const srcset = (thumbnail !== mainUrl) ? `srcset="${escapeHTML(thumbnail)} 640w, ${escapeHTML(mainUrl)} 2400w" sizes="(max-width: 639px) calc(100vw - 2rem), min(46vw, 840px)"` : '';
+  const categoryData = escapeHTML(post.category || '');
+  const isUnlisted = Boolean(post.isUnlisted);
+  const unlistedToken = post.unlistedToken ? String(post.unlistedToken) : '';
+  const privateShareUrl = isUnlisted && unlistedToken
+    ? buildPrivateStackUrl(post.id, unlistedToken, post.owner_username)
+    : '';
+
+  const unlistedBadgeHTML = isUnlisted ? `
+    <div class="unlisted-badge" aria-label="Unlisted album">
+      ${LOCK_SVG_12}
+      <span>Unlisted</span>
+    </div>
+  ` : '';
+
+  const unlistedCopyBtnHTML = (canEdit && privateShareUrl) ? `
+    <button type="button" class="unlisted-copy-btn" data-copy-url="${escapeHTML(privateShareUrl)}" aria-label="Copy private album link">
+      Copy Link
+    </button>
+  ` : '';
 
   return `
-    <div class="gallery-item-wrapper ${orientationClass} ${hideClass}" data-id="${escapeHTML(post.id)}" data-images="${imagesData}" data-caption="${captionData}" data-author="${authorData}" data-owner-username="${ownerUsernameData}" data-needs-check="${isPortrait === undefined}">
+    <div class="gallery-item-wrapper ${orientationClass} ${hideClass}" data-id="${escapeHTML(post.id)}" data-images="${imagesData}" data-caption="${captionData}" data-author="${authorData}" data-category="${categoryData}" data-unlisted="${isUnlisted}" data-unlisted-token="${escapeHTML(unlistedToken)}" data-owner-username="${ownerUsernameData}" data-needs-check="${isPortrait === undefined}">
       <a href="${escapeHTML(mainUrl)}" class="gallery-item" tabindex="0" data-pswp-src="${escapeHTML(mainUrl)}" style="${lqipStyle}">
         <img src="${escapeHTML(thumbnail)}" ${srcset} class="${lqip ? 'has-lqip' : ''}" alt="${altText}" loading="lazy" decoding="async" />
         ${deleteBtnHTML}
         ${hideBtnHTML}
+        ${unlistedBadgeHTML}
+        ${unlistedCopyBtnHTML}
         ${isCarousel ? `
           <div class="stack-icon" aria-label="${images.length} images">
             <svg viewBox="0 0 24 24">
@@ -270,6 +426,7 @@ function buildExpandedPhotos(): any[] {
   const photos: any[] = [];
   for (const post of state.allPosts) {
     if (post.hidden) continue;
+    if (!matchesSeriesFilter(post)) continue;
     const images = post.images || [];
     for (const img of images) {
       photos.push({
@@ -278,9 +435,14 @@ function buildExpandedPhotos(): any[] {
         lqip: typeof img === 'object' ? img.lqip : null,
         photoId: getPhotoId(img),
         expandedSortOrder: typeof img === 'object' ? img.expandedSortOrder : null,
+        width: typeof img === 'object' && Number(img.width) > 0 ? Number(img.width) : 0,
+        height: typeof img === 'object' && Number(img.height) > 0 ? Number(img.height) : 0,
         stackId: post.id,
         caption: post.caption,
         author: post.author,
+        category: post.category || '',
+        isUnlisted: Boolean(post.isUnlisted),
+        unlistedToken: post.unlistedToken || '',
         owner_username: post.owner_username,
         canEdit: Boolean(state.galleryConfig.isAdmin || post.canEdit),
         isPortrait: typeof img === 'object' && img.isPortrait !== undefined ? img.isPortrait : post.isPortrait,
@@ -335,6 +497,7 @@ function renderExpandedGallery() {
   const galleryEl = document.getElementById('gallery');
   if (!galleryEl) return;
   state.expandedPhotos = buildExpandedPhotos().filter(p => !state.pendingDeletedPhotoIds.includes(String(p.photoId)));
+  renderSeriesFilterBar();
 
   if (state.expandedPhotos.length === 0) {
     galleryEl.innerHTML = '<p style="grid-column: 1/-1; text-align:center; color: rgba(255,255,255,0.3); padding: 4rem 0;">No photos yet.</p>';
@@ -406,17 +569,21 @@ function attachExpandedListeners() {
         .map((photo: any) => {
           const itemSrc = safeUrl(photo.url);
           if (!itemSrc) return null;
+          const thumbSrc = safeUrl(photo.thumbnail_url);
           const displayAuthor = (photo.author || photo.owner_username || '').trim();
           return {
             src: itemSrc,
-            width: 0,
-            height: 0,
+            msrc: thumbSrc || undefined,
+            width: Number(photo.width) > 0 ? Number(photo.width) : 0,
+            height: Number(photo.height) > 0 ? Number(photo.height) : 0,
             alt: photo.caption || (displayAuthor ? `Photo by ${displayAuthor}` : 'Photo'),
             isExpandedSlide: true,
             stackId: photo.stackId || '',
             photoId: String(photo.photoId || ''),
             caption: photo.caption || '',
             author: photo.author || '',
+            category: photo.category || '',
+            unlistedToken: photo.unlistedToken || '',
             ownerUsername: photo.owner_username || '',
           };
         })
@@ -529,6 +696,10 @@ function renderGallery() {
   
   // Base visual layer (don't show strictly hidden items, and apply pending deletions)
   let visiblePosts = state.allPosts.filter((p: any) => !p.hidden && !state.pendingDeletedStackIds.includes(p.id));
+  renderSeriesFilterBar();
+
+  // Apply active series filter when not editing
+  visiblePosts = visiblePosts.filter(matchesSeriesFilter);
 
   // Determine standard vs global-hidden separation
   if (state.galleryConfig.mode === 'main') {
@@ -589,9 +760,20 @@ function renderGallery() {
 function enterEditMode() {
   state.isEditMode = true;
   document.body.classList.add('is-editing');
-  
-  if (state.galleryConfig.mode === 'main' && state.galleryConfig.isAdmin) {
-    renderGallery(); // Re-render to inject global-hidden items into the DOM!
+
+  // Always reset series filter to ALL during edit/reorder so Sortable operates on the complete list
+  const hadActiveFilter = state.activeSeriesFilter !== 'ALL';
+  if (hadActiveFilter) {
+    state.activeSeriesFilter = 'ALL';
+  }
+  renderSeriesFilterBar();
+
+  if ((state.galleryConfig.mode === 'main' && state.galleryConfig.isAdmin) || hadActiveFilter) {
+    if (state.isExpanded) {
+      renderExpandedGallery();
+    } else {
+      renderGallery(); // Re-render full list / global-hidden items into the DOM
+    }
   }
   
   state.editBtn?.classList.add('hidden');
@@ -634,6 +816,7 @@ function exitEditMode() {
   if (createAlbumBtn) createAlbumBtn.classList.remove('hidden');
 
   if (state.sortableInstance) state.sortableInstance.destroy();
+  renderSeriesFilterBar();
 }
 
 // --- Mini Gallery Logic ---
@@ -728,6 +911,42 @@ async function enableMiniSortable(canEdit: boolean) {
   });
 }
 
+function syncMiniUnlistedBox(post: any) {
+  const box = document.getElementById('mini-unlisted-box');
+  const urlSpan = document.getElementById('mini-unlisted-url');
+  const copyBtn = document.getElementById('mini-copy-unlisted-btn') as HTMLButtonElement | null;
+  if (!box || !urlSpan || !copyBtn) return;
+
+  if (!state.currentMiniUnlisted) {
+    box.classList.add('hidden');
+    copyBtn.dataset.url = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  if (post?.unlistedToken) {
+    const privUrl = buildPrivateStackUrl(post.id, post.unlistedToken, post.owner_username);
+    urlSpan.textContent = privUrl;
+    copyBtn.dataset.url = privUrl;
+    copyBtn.classList.remove('hidden');
+  } else {
+    urlSpan.textContent = 'Private link will be generated when you click Done';
+    copyBtn.dataset.url = '';
+    copyBtn.classList.add('hidden');
+  }
+}
+
+function setSegmentedVisibility(groupId: string, isUnlisted: boolean) {
+  const group = document.getElementById(groupId);
+  if (!group) return;
+  group.querySelectorAll<HTMLButtonElement>('.modal-seg-btn').forEach((btn) => {
+    const targetVis = btn.getAttribute('data-vis');
+    const active = isUnlisted ? targetVis === 'unlisted' : targetVis === 'public';
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
 function openMiniGallery(wrapper: HTMLElement) {
   state.currentEditingWrapper = wrapper;
   const postId = wrapper.getAttribute('data-id');
@@ -745,9 +964,32 @@ function openMiniGallery(wrapper: HTMLElement) {
   state.originalMiniImages = JSON.stringify(state.currentMiniImages);
 
   if (state.miniCaptionInput) {
-    state.miniCaptionInput.value = wrapper.getAttribute('data-caption') || '';
+    state.miniCaptionInput.value = post?.caption ?? (wrapper.getAttribute('data-caption') || '');
     state.originalMiniCaption = state.miniCaptionInput.value;
     state.miniCaptionInput.readOnly = !canEdit;
+  }
+
+  const miniSeriesInput = document.getElementById('mini-series-input') as HTMLInputElement | null;
+  const rawCat = String(post?.category ?? (wrapper.getAttribute('data-category') || '')).trim();
+  const normalizedCat = rawCat.toLowerCase() === 'general' ? '' : rawCat;
+  state.originalMiniCategory = normalizedCat;
+  if (miniSeriesInput) {
+    miniSeriesInput.value = normalizedCat;
+    miniSeriesInput.readOnly = !canEdit;
+  }
+
+  const initialUnlisted = Boolean(post?.isUnlisted || wrapper.getAttribute('data-unlisted') === 'true');
+  state.originalMiniUnlisted = initialUnlisted;
+  state.currentMiniUnlisted = initialUnlisted;
+  setSegmentedVisibility('mini-visibility-group', initialUnlisted);
+  syncMiniUnlistedBox(post);
+
+  const miniMetaRow = document.getElementById('mini-meta-row');
+  if (miniMetaRow) {
+    miniMetaRow.classList.toggle('hidden', !canEdit);
+  }
+  if (!canEdit) {
+    document.getElementById('mini-unlisted-box')?.classList.add('hidden');
   }
 
   if (state.miniAuthorDisplay) {
@@ -779,15 +1021,21 @@ function registerPhotoSwipeUI(pswp: any, wrapper: HTMLElement, defaultCaption?: 
         photoId: String(slideData.photoId || ''),
         caption: String(slideData.caption || ''),
         author: String(slideData.author || ''),
+        category: String(slideData.category || ''),
+        unlistedToken: String(slideData.unlistedToken || ''),
         ownerUsername: String(slideData.ownerUsername || ''),
       };
     }
+    const stackId = wrapper.getAttribute('data-id') || wrapper.getAttribute('data-stack-id') || '';
+    const post = state.allPosts.find((p: any) => p.id === stackId);
     return {
       isExpandedSlide: false,
-      stackId: wrapper.getAttribute('data-id') || wrapper.getAttribute('data-stack-id') || '',
+      stackId,
       photoId: '',
       caption: defaultCaption !== undefined ? defaultCaption : wrapper.getAttribute('data-caption') || '',
       author: wrapper.getAttribute('data-author') || '',
+      category: post?.category || wrapper.getAttribute('data-category') || '',
+      unlistedToken: post?.unlistedToken || wrapper.getAttribute('data-unlisted-token') || '',
       ownerUsername: wrapper.getAttribute('data-owner-username') || '',
     };
   };
@@ -797,6 +1045,11 @@ function registerPhotoSwipeUI(pswp: any, wrapper: HTMLElement, defaultCaption?: 
     if (!meta.stackId) return;
     const url = new URL(window.location.href);
     url.searchParams.set('p', meta.stackId);
+    if (meta.unlistedToken) {
+      url.searchParams.set('k', meta.unlistedToken);
+    } else {
+      url.searchParams.delete('k');
+    }
     if (meta.isExpandedSlide && meta.photoId) {
       url.searchParams.set('photo', meta.photoId);
       url.searchParams.delete('i');
@@ -812,10 +1065,16 @@ function registerPhotoSwipeUI(pswp: any, wrapper: HTMLElement, defaultCaption?: 
   pswp.on('change', updateDeepLink);
   pswp.on('close', () => {
     const url = new URL(window.location.href);
-    if (url.searchParams.has('p') || url.searchParams.has('i') || url.searchParams.has('photo')) {
+    if (
+      url.searchParams.has('p') ||
+      url.searchParams.has('i') ||
+      url.searchParams.has('photo') ||
+      url.searchParams.has('k')
+    ) {
       url.searchParams.delete('p');
       url.searchParams.delete('i');
       url.searchParams.delete('photo');
+      url.searchParams.delete('k');
       window.history.replaceState(null, '', url.toString());
     }
   });
@@ -855,6 +1114,15 @@ function registerPhotoSwipeUI(pswp: any, wrapper: HTMLElement, defaultCaption?: 
               el.appendChild(link);
             } else {
               el.appendChild(bold);
+            }
+            const cleanCat = meta.category ? meta.category.trim() : '';
+            if (cleanCat && cleanCat.toLowerCase() !== 'general') {
+              const catSpan = document.createElement('span');
+              catSpan.style.opacity = '0.62';
+              catSpan.style.letterSpacing = '0.14em';
+              catSpan.style.fontSize = '0.82em';
+              catSpan.textContent = `  ·  ${cleanCat.toUpperCase()}`;
+              el.appendChild(catSpan);
             }
           }
         });
@@ -981,9 +1249,26 @@ function attachGalleryListeners() {
     });
   });
 
+  // Unlisted quick-copy link buttons
+  document.querySelectorAll('.unlisted-copy-btn').forEach((btn: any) => {
+    btn.addEventListener('click', (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const targetUrl = btn.getAttribute('data-copy-url');
+      if (targetUrl) {
+        copyTextWithToast(targetUrl, 'Private link copied');
+      }
+    });
+  });
+
   // Gallery item clicks (PhotoSwipe or edit)
   document.querySelectorAll('.gallery-item-wrapper').forEach((wrapper: any) => {
     wrapper.addEventListener('click', (e: Event) => {
+      if ((e.target as HTMLElement).closest('.unlisted-copy-btn')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (document.body.classList.contains('is-editing')) {
         if ((e.target as HTMLElement).closest('.delete-btn') || (e.target as HTMLElement).closest('.hide-btn')) return;
         e.preventDefault();
@@ -1000,19 +1285,34 @@ function attachGalleryListeners() {
 }
 
 function openStackLightbox(wrapper: HTMLElement, initialIndex = 0) {
+  const postId = wrapper.getAttribute('data-id');
+  const post = postId ? state.allPosts.find((p: any) => p.id === postId) : null;
   const imagesRaw = wrapper.getAttribute('data-images');
-  const captionStr = wrapper.getAttribute('data-caption') || '';
-  const displayAuthor = (wrapper.getAttribute('data-author') || wrapper.getAttribute('data-owner-username') || '').trim();
+  const captionStr = post?.caption ?? (wrapper.getAttribute('data-caption') || '');
+  const displayAuthor = (post?.author || wrapper.getAttribute('data-author') || post?.owner_username || wrapper.getAttribute('data-owner-username') || '').trim();
 
-  if (imagesRaw) {
-    const imagesArray = JSON.parse(imagesRaw);
-    const clampedIndex = Math.max(0, Math.min(initialIndex, imagesArray.length - 1));
-    const pswpItems = imagesArray.map((imgSrc: string, idx: number) => ({
-      src: imgSrc,
-      width: 0,
-      height: 0,
-      alt: captionStr || (displayAuthor ? `Photo ${idx + 1} of ${imagesArray.length} by ${displayAuthor}` : `Photo ${idx + 1} of ${imagesArray.length}`),
-    }));
+  const sourceImages: any[] =
+    post && Array.isArray(post.images) && post.images.length > 0
+      ? post.images
+      : imagesRaw
+      ? JSON.parse(imagesRaw).map((u: string) => ({ url: u }))
+      : [];
+
+  if (sourceImages.length > 0) {
+    const clampedIndex = Math.max(0, Math.min(initialIndex, sourceImages.length - 1));
+    const pswpItems = sourceImages.map((imgEntry: any, idx: number) => {
+      const imgSrc = safeUrl(getImageUrl(imgEntry));
+      const thumbSrc = typeof imgEntry === 'object' && imgEntry.thumbnail_url ? safeUrl(imgEntry.thumbnail_url) : '';
+      const w = typeof imgEntry === 'object' && Number(imgEntry.width) > 0 ? Number(imgEntry.width) : 0;
+      const h = typeof imgEntry === 'object' && Number(imgEntry.height) > 0 ? Number(imgEntry.height) : 0;
+      return {
+        src: imgSrc,
+        msrc: thumbSrc || undefined,
+        width: w,
+        height: h,
+        alt: captionStr || (displayAuthor ? `Photo ${idx + 1} of ${sourceImages.length} by ${displayAuthor}` : `Photo ${idx + 1} of ${sourceImages.length}`),
+      };
+    });
 
     const pswp = new PhotoSwipe({
       dataSource: pswpItems,
@@ -1049,11 +1349,13 @@ function openStackLightbox(wrapper: HTMLElement, initialIndex = 0) {
 
     pswp.on('gettingData', (e: any) => {
       const item = e.data;
-      if (item.width > 0) return;
+      if (item.width > 0 && item.height > 0) return;
       const img = new Image();
       img.onload = () => {
         item.width = img.naturalWidth; item.height = img.naturalHeight;
-        pswp.refreshSlideContent(e.index); pswp.updateSize(true);
+        pswp.refreshSlideContent(e.index);
+        if (e.index === pswp.currIndex) adjustSpacing();
+        pswp.updateSize(true);
       };
       img.src = item.src;
     });
@@ -1065,13 +1367,20 @@ function openStackLightbox(wrapper: HTMLElement, initialIndex = 0) {
 async function handleLocalUpload() {
   if (!state.fileInput) return;
   const files = state.pendingUploadFiles.map(p => p.file);
-  const captionEl = document.getElementById('local-caption-input') as HTMLTextAreaElement;
+  const captionEl = document.getElementById('local-caption-input') as HTMLTextAreaElement | null;
+  const seriesEl = document.getElementById('local-series-input') as HTMLInputElement | null;
   const caption = captionEl?.value || '';
+  const seriesCategory = (seriesEl?.value || '').trim();
+  const isUnlisted = Boolean(state.currentImportUnlisted);
   const author = (window as any).__AUTH__?.username || '';
   if (files.length === 0) return;
 
+  const progUnlistedBox = document.getElementById('progress-unlisted-box');
+  progUnlistedBox?.classList.add('hidden');
+  state.refreshPageBtn?.classList.remove('active');
+
   openModal(state.progressModal);
-  if (state.progressTitle) state.progressTitle.innerText = 'Importing...';
+  if (state.progressTitle) state.progressTitle.innerText = 'IMPORTING';
   if (state.progressStatusText) state.progressStatusText.innerText = 'Uploading images...';
   if (state.progressBarInner) state.progressBarInner.style.width = '10%';
 
@@ -1114,27 +1423,33 @@ async function handleLocalUpload() {
         img.onerror = r;
       });
       URL.revokeObjectURL(objUrl);
-      const fileIsPortrait = (img.naturalHeight > img.naturalWidth);
+      const naturalW = uploadedData.width || img.naturalWidth || 0;
+      const naturalH = uploadedData.height || img.naturalHeight || 0;
+      const fileIsPortrait = naturalH > naturalW;
 
       imageUrls.push({
         url: uploadedData.finalImageUrl,
         thumbnail_url: uploadedData.thumbnailUrl,
         lqip: uploadedData.lqip,
-        isPortrait: fileIsPortrait
+        isPortrait: fileIsPortrait,
+        width: naturalW,
+        height: naturalH,
       });
     }
 
-    if (state.progressStatusText) state.progressStatusText.innerText = 'Saving post...';
+    if (state.progressStatusText) state.progressStatusText.innerText = 'Saving album...';
     if (state.progressBarInner) state.progressBarInner.style.width = '80%';
 
     const newPost: any = {
       id: postId,
       caption: caption,
       author: author,
+      owner_username: author,
       timestamp: new Date().toISOString(),
       images: imageUrls,
       hidden: false,
-      category: 'General',
+      category: seriesCategory,
+      unlisted: isUnlisted,
       isPortrait: isPortrait,
     };
 
@@ -1151,16 +1466,44 @@ async function handleLocalUpload() {
     if (createdData?.db_id) {
       newPost.id = createdData.db_id;
     }
+    newPost.category = createdData?.category ?? seriesCategory;
+    newPost.isUnlisted = Boolean(createdData?.isUnlisted);
+    newPost.unlistedToken = createdData?.unlistedToken || null;
     newPost.canEdit = true;
 
-    state.allPosts.push(newPost);
-    renderGallery();
+    // On main collective page, unlisted albums belong only to the owner's personal page (/u/[username])
+    if (!newPost.isUnlisted || state.galleryConfig.mode === 'personal') {
+      state.allPosts.push(newPost);
+      if (state.isExpanded) renderExpandedGallery();
+      else renderGallery();
+    }
 
     if (state.progressBarInner) state.progressBarInner.style.width = '100%';
-    if (state.progressStatusText) state.progressStatusText.innerText = 'Import complete!';
+    if (newPost.isUnlisted && newPost.unlistedToken) {
+      const privUrl = buildPrivateStackUrl(newPost.id, newPost.unlistedToken, author);
+      if (state.progressStatusText) {
+        state.progressStatusText.innerText =
+          state.galleryConfig.mode === 'main'
+            ? 'Unlisted album saved to your personal page.'
+            : 'Unlisted album created.';
+      }
+      const progUrlEl = document.getElementById('progress-unlisted-url');
+      const progCopyBtn = document.getElementById('progress-copy-unlisted-btn') as HTMLButtonElement | null;
+      if (progUnlistedBox && progUrlEl && progCopyBtn) {
+        progUrlEl.textContent = privUrl;
+        progCopyBtn.dataset.url = privUrl;
+        progUnlistedBox.classList.remove('hidden');
+      }
+    } else if (state.progressStatusText) {
+      state.progressStatusText.innerText = 'Import complete!';
+    }
     state.refreshPageBtn?.classList.add('active');
 
     state.pendingUploadFiles = [];
+    if (captionEl) captionEl.value = '';
+    if (seriesEl) seriesEl.value = '';
+    state.currentImportUnlisted = false;
+    setSegmentedVisibility('local-visibility-group', false);
     renderLocalPreviewGrid();
   } catch (e: any) {
     if (state.progressStatusText) state.progressStatusText.innerText = `Error: ${e.message}`;
@@ -1181,7 +1524,13 @@ async function loadGallery() {
     if (initialData) {
       data = initialData;
     } else {
-      const res = await fetch(state.galleryConfig.postsApiUrl);
+      const apiUrl = new URL(state.galleryConfig.postsApiUrl, window.location.origin);
+      const curParams = new URLSearchParams(window.location.search);
+      const p = curParams.get('p');
+      const k = curParams.get('k');
+      if (p) apiUrl.searchParams.set('p', p);
+      if (k) apiUrl.searchParams.set('k', k);
+      const res = await fetch(apiUrl.pathname + apiUrl.search);
       if (!res.ok) throw new Error('Failed to load gallery data');
       data = await res.json();
     }
@@ -1503,8 +1852,51 @@ export function initGallery(config: GalleryConfig) {
     setTimeout(() => { state.filePickerActive = false; }, 300);
   });
 
+  // Smooth auto-height expansion for modal caption textareas (keeps 16px corners free of browser resize handles)
+  document.querySelectorAll<HTMLTextAreaElement>('.mini-caption-textarea').forEach((ta) => {
+    const syncHeight = () => {
+      ta.style.height = 'auto';
+      ta.style.height = `${Math.min(156, Math.max(74, ta.scrollHeight))}px`;
+    };
+    ta.addEventListener('input', syncHeight);
+  });
+
+  // Visibility segmented toggles (Create & Edit Album modals)
+  document.getElementById('local-visibility-group')?.querySelectorAll<HTMLButtonElement>('.modal-seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.currentImportUnlisted = btn.getAttribute('data-vis') === 'unlisted';
+      setSegmentedVisibility('local-visibility-group', state.currentImportUnlisted);
+    });
+  });
+
+  document.getElementById('mini-visibility-group')?.querySelectorAll<HTMLButtonElement>('.modal-seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const postId = state.currentEditingWrapper?.getAttribute('data-id');
+      const post = postId ? state.allPosts.find((p: any) => p.id === postId) : null;
+      const canEdit = Boolean(state.galleryConfig.isAdmin || (post && post.canEdit));
+      if (!canEdit) return;
+      state.currentMiniUnlisted = btn.getAttribute('data-vis') === 'unlisted';
+      setSegmentedVisibility('mini-visibility-group', state.currentMiniUnlisted);
+      syncMiniUnlistedBox(post);
+    });
+  });
+
+  document.getElementById('mini-copy-unlisted-btn')?.addEventListener('click', (e) => {
+    const url = (e.currentTarget as HTMLButtonElement).dataset.url;
+    if (url) copyTextWithToast(url, 'Private link copied');
+  });
+
+  document.getElementById('progress-copy-unlisted-btn')?.addEventListener('click', (e) => {
+    const url = (e.currentTarget as HTMLButtonElement).dataset.url;
+    if (url) copyTextWithToast(url, 'Private link copied');
+  });
+
   state.addBtn?.addEventListener('click', () => {
     state.pendingAction = 'IMPORT';
+    state.currentImportUnlisted = false;
+    setSegmentedVisibility('local-visibility-group', false);
+    const seriesEl = document.getElementById('local-series-input') as HTMLInputElement | null;
+    if (seriesEl) seriesEl.value = '';
     openModal(state.importModal);
   });
 
@@ -1512,11 +1904,21 @@ export function initGallery(config: GalleryConfig) {
     state.pendingUploadFiles = [];
     renderLocalPreviewGrid();
     if (state.fileInput) state.fileInput.value = '';
+    const captionEl = document.getElementById('local-caption-input') as HTMLTextAreaElement | null;
+    const seriesEl = document.getElementById('local-series-input') as HTMLInputElement | null;
+    if (captionEl) captionEl.value = '';
+    if (seriesEl) seriesEl.value = '';
+    state.currentImportUnlisted = false;
+    setSegmentedVisibility('local-visibility-group', false);
     closeModal(state.importModal);
   });
   state.refreshPageBtn?.addEventListener('click', () => window.location.reload());
 
   document.getElementById('confirm-import')?.addEventListener('click', () => {
+    if (state.pendingUploadFiles.length === 0) {
+      showSystemToast('Please choose at least one photo', true);
+      return;
+    }
     handleLocalUpload();
     closeModal(state.importModal);
   });
@@ -1543,8 +1945,13 @@ export function initGallery(config: GalleryConfig) {
   state.miniFileInput?.addEventListener('cancel', () => { state.filePickerActive = false; });
 
   state.closeMiniGalleryBtn?.addEventListener('click', () => {
-    const hasChanges = JSON.stringify(state.currentMiniImages) !== state.originalMiniImages ||
-                      (state.miniCaptionInput?.value || '') !== state.originalMiniCaption;
+    const miniSeriesInput = document.getElementById('mini-series-input') as HTMLInputElement | null;
+    const curSeries = (miniSeriesInput?.value || '').trim();
+    const hasChanges =
+      JSON.stringify(state.currentMiniImages) !== state.originalMiniImages ||
+      (state.miniCaptionInput?.value || '') !== state.originalMiniCaption ||
+      curSeries !== state.originalMiniCategory ||
+      state.currentMiniUnlisted !== state.originalMiniUnlisted;
     if (hasChanges) {
       state.pendingAction = 'DISCARD_MINI_GALLERY';
       openModal(state.confirmDiscardModal);
@@ -1565,10 +1972,21 @@ export function initGallery(config: GalleryConfig) {
       return;
     }
 
+    if (state.currentMiniImages.length === 0) {
+      showSystemToast('Album must keep at least one photo', true);
+      return;
+    }
+
+    const miniSeriesInput = document.getElementById('mini-series-input') as HTMLInputElement | null;
+    const newCategory = (miniSeriesInput?.value || '').trim();
+    const newUnlisted = Boolean(state.currentMiniUnlisted);
     const newCaption = state.miniCaptionInput?.value || '';
     const newAuthor = state.currentEditingWrapper?.getAttribute('data-author') || '';
-    const hasChanges = JSON.stringify(state.currentMiniImages) !== state.originalMiniImages ||
-                      newCaption !== state.originalMiniCaption;
+    const hasChanges =
+      JSON.stringify(state.currentMiniImages) !== state.originalMiniImages ||
+      newCaption !== state.originalMiniCaption ||
+      newCategory !== state.originalMiniCategory ||
+      newUnlisted !== state.originalMiniUnlisted;
     if (!hasChanges) { closeModal(state.miniGalleryModal); return; }
 
     const newDataUrls: {idx: number; dataUrl: string}[] = [];
@@ -1579,9 +1997,12 @@ export function initGallery(config: GalleryConfig) {
 
     const executeSave = async () => {
       closeModal(state.miniGalleryModal);
+      const progUnlistedBox = document.getElementById('progress-unlisted-box');
+      progUnlistedBox?.classList.add('hidden');
+      state.refreshPageBtn?.classList.remove('active');
       openModal(state.progressModal);
-      if (state.progressTitle) state.progressTitle.innerText = 'Updating Album...';
-      if (state.progressStatusText) state.progressStatusText.innerText = 'Uploading new images...';
+      if (state.progressTitle) state.progressTitle.innerText = 'UPDATING ALBUM';
+      if (state.progressStatusText) state.progressStatusText.innerText = newDataUrls.length > 0 ? 'Uploading new images...' : 'Saving changes...';
       if (state.progressBarInner) state.progressBarInner.style.width = '10%';
 
       try {
@@ -1606,13 +2027,17 @@ export function initGallery(config: GalleryConfig) {
             probeImg.onload = r;
             probeImg.onerror = r;
           });
-          const fileIsPortrait = probeImg.naturalHeight > probeImg.naturalWidth;
-          // Store the full image object so thumbnail_url, lqip and isPortrait are preserved (GA-07, GA-08)
+          const naturalW = finalUrl.width || probeImg.naturalWidth || 0;
+          const naturalH = finalUrl.height || probeImg.naturalHeight || 0;
+          const fileIsPortrait = naturalH > naturalW;
+          // Store the full image object so thumbnail_url, lqip, dimensions and isPortrait are preserved (GA-07, GA-08)
           state.currentMiniImages[idx] = {
             url: finalUrl.finalImageUrl,
             thumbnail_url: finalUrl.thumbnailUrl,
             lqip: finalUrl.lqip,
             isPortrait: fileIsPortrait,
+            width: naturalW,
+            height: naturalH,
           };
         }
 
@@ -1622,6 +2047,8 @@ export function initGallery(config: GalleryConfig) {
         const resData = await updateStackInR2(postId!, {
           caption: newCaption,
           author: newAuthor,
+          category: newCategory,
+          unlisted: newUnlisted,
           images: state.currentMiniImages,
         });
 
@@ -1630,11 +2057,37 @@ export function initGallery(config: GalleryConfig) {
           updatedPost.images = resData?.images || [...state.currentMiniImages];
           updatedPost.caption = newCaption;
           updatedPost.author = newAuthor;
+          updatedPost.category = resData?.category ?? newCategory;
+          updatedPost.isUnlisted = Boolean(resData?.isUnlisted);
+          updatedPost.unlistedToken = resData?.unlistedToken || null;
+
+          if (updatedPost.isUnlisted && state.galleryConfig.mode === 'main') {
+            state.allPosts = state.allPosts.filter((p: any) => p.id !== postId);
+          }
         }
-        renderGallery();
+        if (state.isExpanded) renderExpandedGallery();
+        else renderGallery();
 
         if (state.progressBarInner) state.progressBarInner.style.width = '100%';
-        if (state.progressStatusText) state.progressStatusText.innerText = 'Album updated!';
+        if (resData?.isUnlisted && resData?.unlistedToken) {
+          const ownerUser = updatedPost?.owner_username || newAuthor;
+          const privUrl = buildPrivateStackUrl(postId!, resData.unlistedToken, ownerUser);
+          if (state.progressStatusText) {
+            state.progressStatusText.innerText =
+              state.galleryConfig.mode === 'main'
+                ? 'Moved to Unlisted on your personal page.'
+                : 'Album updated (Unlisted).';
+          }
+          const progUrlEl = document.getElementById('progress-unlisted-url');
+          const progCopyBtn = document.getElementById('progress-copy-unlisted-btn') as HTMLButtonElement | null;
+          if (progUnlistedBox && progUrlEl && progCopyBtn) {
+            progUrlEl.textContent = privUrl;
+            progCopyBtn.dataset.url = privUrl;
+            progUnlistedBox.classList.remove('hidden');
+          }
+        } else if (state.progressStatusText) {
+          state.progressStatusText.innerText = 'Album updated!';
+        }
         state.refreshPageBtn?.classList.add('active');
       } catch (e: any) {
         if (state.progressStatusText) state.progressStatusText.innerText = `Error: ${e.message}`;
@@ -1650,7 +2103,7 @@ export function initGallery(config: GalleryConfig) {
       if (thumbContainer) {
         thumbContainer.innerHTML = deletedImages.map((img: any) => {
           const thumbUrl = escapeHTML(safeUrl(getImageUrl(img)));
-          return `<img src="${thumbUrl}" style="width: 60px; height: 60px; object-fit: cover; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.5);" />`;
+          return `<img src="${thumbUrl}" class="delete-thumb-img" alt="Removed photo" />`;
         }).join('');
       }
 
@@ -1781,8 +2234,11 @@ export function initGallery(config: GalleryConfig) {
           return;
         }
         const cancelButtons: Record<string, string> = {
+          'import-modal': 'close-import-modal',
           'mini-gallery-modal': 'close-mini-gallery', // keeps the "discard changes?" confirmation
           'invite-modal': 'cancel-invite-btn', // also clears #invite from the URL
+          'bg-upload-modal': 'cancel-bg-upload', // reverts unsaved live veil/focal preview
+          'contact-edit-modal': 'cancel-contact-edit',
         };
         const cancelBtn = cancelButtons[top.id] ? document.getElementById(cancelButtons[top.id]) : null;
         if (cancelBtn) cancelBtn.click();

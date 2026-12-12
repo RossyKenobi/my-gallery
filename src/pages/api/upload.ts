@@ -67,7 +67,16 @@ export const POST: APIRoute = async ({ request, locals }) => {
       thumbnailUrl = `https://img.penumbrae.uk/${thumbKey}`;
     }
 
-    return new Response(JSON.stringify({ finalImageUrl, thumbnailUrl, lqip }), { status: 200 });
+    return new Response(
+      JSON.stringify({
+        finalImageUrl,
+        thumbnailUrl,
+        lqip,
+        width: inspectedMain.width,
+        height: inspectedMain.height,
+      }),
+      { status: 200 }
+    );
   } catch (err: any) {
     console.error('Upload error:', err);
     return new Response(JSON.stringify({ error: 'Failed to upload image' }), { status: 500 });

@@ -19,6 +19,10 @@ let siteBackground = '/images/hero_background.jpg';
 let siteAbout = 'For the perfect flâneur, for the passionate spectator, it is an immense joy to set up house in the heart of the multitude, amid the ebb and flow of movement, in the midst of the fugitive and the infinite. — Charles Baudelaire';
 let initialGalleryData: any[] = [];
 
+const pParam = Astro.url.searchParams.get('p');
+const kParam = Astro.url.searchParams.get('k');
+const iParam = Math.max(0, parseInt(Astro.url.searchParams.get('i') || '0', 10) || 0);
+
 const siteSettingsPromise = sql`
   SELECT key, value FROM site_settings
   WHERE key IN ('site_title', 'site_subtitle', 'site_background', 'site_about')
@@ -35,21 +39,157 @@ const userAndGalleryPromise = (async () => {
     initialGalleryData = await getGalleryData(null, null, {
       viewerId: currentUserId,
       isAdmin: isCurrentUserAdmin,
+      unlistedStackId: pParam,
+      unlistedKey: kParam,
     });
   } catch (e) {
-    console.error("Failed to fetch initial gallery data", e);
+    console.error('Failed to fetch initial gallery data', e);
   }
 })();
 
-const [settingsRows] = await Promise.all([siteSettingsPromise, userAndGalleryPromise]);
+const flaneursPromise = sql`
+  SELECT
+    u.username,
+    u.profile_title,
+    u.profile_subtitle,
+    u.background_url,
+    COUNT(DISTINCT s.id)::int AS album_count,
+    COUNT(p.id)::int AS photo_count,
+    (
+      SELECT COALESCE(p2.thumbnail_url, p2.image_url)
+      FROM stacks s2
+      JOIN photos p2 ON p2.stack_id = s2.id
+      WHERE s2.owner_clerk_id = u.clerk_id
+        AND NOT COALESCE(s2.hidden, false)
+        AND s2.unlisted_token IS NULL
+      ORDER BY s2.personal_sort_order ASC NULLS LAST, s2.sort_order ASC, p2.sort_order ASC, p2.id ASC
+      LIMIT 1
+    ) AS cover_thumb,
+    (
+      SELECT p2.image_url
+      FROM stacks s2
+      JOIN photos p2 ON p2.stack_id = s2.id
+      WHERE s2.owner_clerk_id = u.clerk_id
+        AND NOT COALESCE(s2.hidden, false)
+        AND s2.unlisted_token IS NULL
+      ORDER BY s2.personal_sort_order ASC NULLS LAST, s2.sort_order ASC, p2.sort_order ASC, p2.id ASC
+      LIMIT 1
+    ) AS cover_full,
+    (
+      SELECT s2.caption
+      FROM stacks s2
+      JOIN photos p2 ON p2.stack_id = s2.id
+      WHERE s2.owner_clerk_id = u.clerk_id
+        AND NOT COALESCE(s2.hidden, false)
+        AND s2.unlisted_token IS NULL
+      ORDER BY s2.personal_sort_order ASC NULLS LAST, s2.sort_order ASC, p2.sort_order ASC, p2.id ASC
+      LIMIT 1
+    ) AS top_caption
+  FROM users u
+  JOIN stacks s ON s.owner_clerk_id = u.clerk_id
+    AND NOT COALESCE(s.hidden, false)
+    AND s.unlisted_token IS NULL
+  JOIN photos p ON p.stack_id = s.id
+  WHERE u.username IS NOT NULL AND LENGTH(u.username) > 0
+  GROUP BY u.id, u.username, u.profile_title, u.profile_subtitle, u.background_url, u.created_at
+  ORDER BY COUNT(DISTINCT s.id) DESC, u.created_at ASC
+`.catch(() => [] as any[]);
+
+const [settingsRows, , rawFlaneurs] = await Promise.all([
+  siteSettingsPromise,
+  userAndGalleryPromise,
+  flaneursPromise,
+]);
+
 settingsRows.forEach((r: any) => {
   if (r.key === 'site_title') siteTitle = r.value;
   if (r.key === 'site_subtitle') siteSubtitle = r.value;
   if (r.key === 'site_background') siteBackground = r.value;
   if (r.key === 'site_about') siteAbout = r.value;
 });
-const ogImageUrl = new URL(siteBackground, Astro.site || Astro.url.origin).href;
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin).href;
+
+interface FlaneurEntry {
+  username: string;
+  displayName: string;
+  descriptor: string;
+  albumCount: number;
+  photoCount: number;
+  previewImage: string;
+  previewThumb: string;
+  previewLabel: string;
+  href: string;
+}
+
+const flaneurs: FlaneurEntry[] = rawFlaneurs.map((r: any) => {
+  const uname = String(r.username || '').trim();
+  const displayName = uname.toUpperCase();
+  const defaultPageTitle = `${displayName}'s Page`.toLowerCase();
+  const rawTitle = typeof r.profile_title === 'string' ? r.profile_title.trim() : '';
+  const customTitle = rawTitle && rawTitle.toLowerCase() !== defaultPageTitle ? rawTitle : '';
+  const customSub = typeof r.profile_subtitle === 'string' ? r.profile_subtitle.trim() : '';
+  const descriptor = customTitle || customSub || 'Selected Works';
+  const previewImage = r.cover_full || r.cover_thumb || r.background_url || '/images/hero_background.jpg';
+  const previewThumb = r.cover_thumb || previewImage;
+  const cleanTopCap = typeof r.top_caption === 'string' ? r.top_caption.replace(/\s+/g, ' ').trim() : '';
+  const previewLabel = cleanTopCap
+    ? (cleanTopCap.length > 42 ? `${cleanTopCap.slice(0, 41)}…` : cleanTopCap)
+    : (customTitle || `@${displayName}`);
+
+  return {
+    username: uname,
+    displayName,
+    descriptor,
+    albumCount: Number(r.album_count) || 0,
+    photoCount: Number(r.photo_count) || 0,
+    previewImage,
+    previewThumb,
+    previewLabel,
+    href: `/u/${encodeURIComponent(uname)}`,
+  };
+});
+
+const totalPublicAlbums = flaneurs.reduce((acc, f) => acc + f.albumCount, 0);
+const totalPublicFrames = flaneurs.reduce((acc, f) => acc + f.photoCount, 0);
+const hasFlaneurs = flaneurs.length > 0;
+
+const siteOrigin = Astro.site || Astro.url.origin;
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).href;
+const rssUrl = new URL('/rss.xml', siteOrigin).href;
+
+// Dynamic OpenGraph metadata when sharing a specific album (?p=...)
+let ogTitle = `${siteTitle} | The Gallery`;
+let ogDesc = siteSubtitle;
+let ogImageUrl = new URL(siteBackground, siteOrigin).href;
+let ogUrl = canonicalUrl;
+
+if (pParam) {
+  const matchedStack = initialGalleryData.find((s: any) => s.id === pParam);
+  if (matchedStack && Array.isArray(matchedStack.images) && matchedStack.images.length > 0) {
+    const matchedImg =
+      matchedStack.images[Math.min(iParam, matchedStack.images.length - 1)] || matchedStack.images[0];
+    const rawImgUrl = typeof matchedImg === 'string' ? matchedImg : matchedImg?.url;
+    if (rawImgUrl) {
+      ogImageUrl = new URL(rawImgUrl, siteOrigin).href;
+    }
+    const cleanCap = String(matchedStack.caption || '').replace(/\s+/g, ' ').trim();
+    const capSnippet = cleanCap.length > 56 ? `${cleanCap.slice(0, 55)}…` : cleanCap;
+    const authorDisplay = String(matchedStack.author || matchedStack.owner_username || '').trim().toUpperCase();
+    const authorSuffix = authorDisplay ? ` — ${authorDisplay}` : '';
+    ogTitle = capSnippet
+      ? `${capSnippet}${authorSuffix} | The Gallery`
+      : authorDisplay
+      ? `Selected Work by ${authorDisplay} | The Gallery`
+      : `${siteTitle} | The Gallery`;
+    ogDesc = cleanCap || (authorDisplay ? `Photography by ${authorDisplay} on ${siteTitle}.` : siteSubtitle);
+
+    const shareUrlObj = new URL(Astro.url.pathname, siteOrigin);
+    shareUrlObj.searchParams.set('p', matchedStack.id);
+    if (iParam > 0) shareUrlObj.searchParams.set('i', String(iParam));
+    ogUrl = shareUrlObj.href;
+  }
+}
+
+const isUnlistedShareView = Boolean(kParam);
 ---
 
 <html lang="en">
@@ -60,18 +200,20 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon-light-64.png?v=3" media="(prefers-color-scheme: light)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
     <link rel="canonical" href={canonicalUrl} />
+    <link rel="alternate" type="application/rss+xml" title={`${siteTitle} — RSS Feed`} href={rssUrl} />
+    {isUnlistedShareView && <meta name="robots" content="noindex, nofollow" />}
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="generator" content={Astro.generator} />
-    <title>{siteTitle} | The Gallery</title>
-    <meta name="description" content={siteSubtitle} />
-    <meta property="og:title" content={`${siteTitle} | The Gallery`} />
-    <meta property="og:description" content={siteSubtitle} />
+    <title>{ogTitle}</title>
+    <meta name="description" content={ogDesc} />
+    <meta property="og:title" content={ogTitle} />
+    <meta property="og:description" content={ogDesc} />
     <meta property="og:image" content={ogImageUrl} />
-    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:url" content={ogUrl} />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={`${siteTitle} | The Gallery`} />
-    <meta name="twitter:description" content={siteSubtitle} />
+    <meta name="twitter:title" content={ogTitle} />
+    <meta name="twitter:description" content={ogDesc} />
     <meta name="twitter:image" content={ogImageUrl} />
     <script type="application/ld+json" set:html={JSON.stringify({
       "@context": "https://schema.org",
@@ -84,7 +226,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
         "name": "Silent Flânerie"
       }
     })} />
-    
+
     <!-- PWA / Offline Support -->
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#000000" />
@@ -102,6 +244,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
       <a href="/" class="nav-brand">THE GALLERY</a>
       <div class="nav-links">
         <a href="#about" class="nav-link">About</a>
+        {hasFlaneurs && <a href="#flaneurs" class="nav-link">Flâneurs</a>}
         <a href="#contact" class="nav-link">Contact</a>
         { !currentUserId ? (
           <button class="nav-link" id="custom-login-btn">Login</button>
@@ -124,6 +267,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
       </button>
       <div class="mobile-menu-overlay" id="mobile-menu-overlay">
         <a href="#about" class="nav-link mobile-link">About</a>
+        {hasFlaneurs && <a href="#flaneurs" class="nav-link mobile-link">Flâneurs</a>}
         <a href="#contact" class="nav-link mobile-link">Contact</a>
         { !currentUserId ? (
           <button class="nav-link mobile-link" id="mobile-login-btn">Login</button>
@@ -157,61 +301,140 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
       <div class="gallery-divider hero-divider"></div>
     </header>
 
-    <GalleryShared 
-      isAuthenticated={!!currentUserId} 
-      showEditControls={!!currentUserId} 
-      showInviteModal={true} 
-      showClerkModals={true} 
+    <GalleryShared
+      isAuthenticated={!!currentUserId}
+      showEditControls={!!currentUserId}
+      showInviteModal={true}
+      showClerkModals={true}
       showChangeBgBtn={isCurrentUserAdmin}
       currentUsername={currentUsername}
     />
 
     <section id="about" class="about-section">
-      <div class="about-content" id="site-about-edit" contenteditable={isCurrentUserAdmin ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={(isCurrentUserAdmin ? "cursor: text; " : "") + "position: relative; z-index: 10;"}>{siteAbout}</div>
+      <div class="about-inner">
+        <div class="about-content" id="site-about-edit" contenteditable={isCurrentUserAdmin ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={(isCurrentUserAdmin ? "cursor: text; " : "") + "position: relative; z-index: 10;"}>{siteAbout}</div>
+        {hasFlaneurs && (
+          <Fragment>
+            <div class="apparatus-rule"></div>
+            <div class="apparatus-line">
+              {String(flaneurs.length).padStart(2, '0')} RESIDENT {flaneurs.length === 1 ? 'FLÂNEUR' : 'FLÂNEURS'}
+              &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+              {String(totalPublicAlbums).padStart(2, '0')} CURATED {totalPublicAlbums === 1 ? 'SERIES' : 'SERIES'}
+              &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+              {String(totalPublicFrames).padStart(2, '0')} ARCHIVED {totalPublicFrames === 1 ? 'FRAME' : 'FRAMES'}
+            </div>
+          </Fragment>
+        )}
+      </div>
     </section>
     <div class="gallery-divider"></div>
+
+    {hasFlaneurs && (
+      <Fragment>
+        <section id="flaneurs" class="flaneurs-section">
+          <h2 class="section-kicker">The Flâneurs</h2>
+          <div class="flaneurs-grid">
+            <div class="flaneur-list" id="flaneur-list">
+              {flaneurs.map((f, idx) => (
+                <a
+                  href={f.href}
+                  class={`flaneur-row ${idx === 0 ? 'active' : ''}`}
+                  data-flaneur-idx={idx}
+                  data-flaneur-href={f.href}
+                  data-flaneur-label={f.previewLabel.toUpperCase()}
+                >
+                  <div class="flaneur-identity">
+                    <span class="flaneur-name">{f.displayName}</span>
+                    <span class="flaneur-sub">{f.descriptor}</span>
+                  </div>
+                  <div class="flaneur-meta">
+                    <span>{String(f.albumCount).padStart(2, '0')} {f.albumCount === 1 ? 'WORK' : 'WORKS'}</span>
+                    <svg class="flaneur-arrow-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                      <polyline points="13 6 19 12 13 18"></polyline>
+                    </svg>
+                  </div>
+                </a>
+              ))}
+            </div>
+
+            <a href={flaneurs[0].href} class="flaneur-preview-frame" id="flaneur-preview-link" aria-label={`Visit ${flaneurs[0].displayName}'s gallery`}>
+              {flaneurs.map((f, idx) => (
+                <img
+                  src={f.previewThumb}
+                  srcset={f.previewThumb !== f.previewImage ? `${f.previewThumb} 640w, ${f.previewImage} 2400w` : undefined}
+                  sizes="(max-width: 768px) calc(100vw - 2.5rem), min(44vw, 640px)"
+                  alt={`Featured work by ${f.displayName}`}
+                  class={`flaneur-preview-img ${idx === 0 ? 'active' : ''}`}
+                  data-flaneur-img={idx}
+                  loading={idx === 0 ? 'eager' : 'lazy'}
+                  decoding="async"
+                />
+              ))}
+              <div class="flaneur-preview-caption">
+                <span id="flaneur-preview-label">{flaneurs[0].previewLabel.toUpperCase()}</span>
+                <span class="flaneur-enter-cta">
+                  <span>ENTER SPACE</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                    <polyline points="13 6 19 12 13 18"></polyline>
+                  </svg>
+                </span>
+              </div>
+            </a>
+          </div>
+        </section>
+        <div class="gallery-divider"></div>
+      </Fragment>
+    )}
 
     <section id="contact" class="contact-section">
       <div class="contact-container">
         <h2 class="contact-title">Contact</h2>
         <div class="contact-list">
           <div class="contact-item">
-            <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+            <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
             <a href="mailto:SMYFY1@OUTLOOK.COM">SMYFY1@OUTLOOK.COM</a>
           </div>
           <div class="contact-item">
-            <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+            <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
             <a href="https://instagram.com/theonlyyff" target="_blank" rel="noopener noreferrer">@THEONLYYFF</a>
           </div>
         </div>
       </div>
     </section>
-    
-    <footer style="padding: 2rem 0 1rem; text-align: center; color: rgba(255,255,255,0.3); font-size: 0.8rem; letter-spacing: 0.1rem;">
-      &copy; 2026 THE GALLERY BY F.Y. | v2.1.0
+
+    <footer class="site-footer">
+      &copy; 2026 THE GALLERY BY F.Y. | v3.0
     </footer>
 
     <!-- Background Upload Modal (Admin only) -->
     {isCurrentUserAdmin && (
-      <div class="modal-overlay" id="bg-upload-modal">
-        <div class="modal-content" style="max-width: 500px; transform: translateY(5vh);">
-          <h3 class="modal-title">SET BACKGROUND</h3>
-          <p class="modal-caption" style="margin-top: 2rem; margin-bottom: 1.5rem;">Choose a background for the main page</p>
-          <div style="display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: 1.5rem;">
-            <label for="bg-file-input" class="action-btn confirm" style="cursor: pointer; display: inline-block;">Choose File</label>
-            <span id="bg-file-name" style="color: rgba(255,255,255,0.5); font-size: 0.8rem; letter-spacing: 0.1em;">No photos chosen.</span>
-          </div>
-          <div id="bg-preview-container" style="display: none; margin-bottom: 1.5rem;">
-            <img id="bg-preview-img" style="width: 100%; max-height: 200px; object-fit: cover; border-radius: 16px;" />
-          </div>
-          <div class="modal-actions" style="justify-content: center; gap: 1.5rem;">
-            <button class="action-btn" id="cancel-bg-upload">Cancel</button>
-            <button class="action-btn confirm" id="confirm-bg-upload">Upload</button>
+      <Fragment>
+        <div class="modal-overlay" id="bg-upload-modal">
+          <div class="modal-content modal-content-medium">
+            <h3 class="modal-title">SET BACKGROUND</h3>
+            <p class="modal-subtitle">Choose a hero background photograph for the main exhibition.</p>
+            <div class="modal-body">
+              <div class="drag-drop-zone modal-file-box">
+                <div class="modal-file-row modal-file-row-center">
+                  <label for="bg-file-input" class="action-btn confirm" style="cursor: pointer;">Choose Photo</label>
+                  <span id="bg-file-name" class="modal-file-hint">Current backdrop active</span>
+                </div>
+                <div id="bg-preview-container" class="modal-preview-frame" style="display: none;">
+                  <img id="bg-preview-img" alt="Background preview" />
+                </div>
+              </div>
+            </div>
+            <div class="modal-actions">
+              <button class="action-btn" id="cancel-bg-upload">Cancel</button>
+              <button class="action-btn confirm" id="confirm-bg-upload">Upload</button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <input type="file" id="bg-file-input" accept="image/*" style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0,0,0,0);" />
+        <input type="file" id="bg-file-input" accept="image/*" style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0,0,0,0);" />
+      </Fragment>
     )}
 
     <style is:global>
@@ -275,26 +498,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
       }
 
       /* --- Import Modal Tabs --- */
-      .import-tabs {
-        display: flex;
-        border-bottom: 1px solid rgba(255,255,255,0.1);
-        margin-bottom: 24px;
-      }
-      .tab-btn {
-        background: none;
-        border: none;
-        color: rgba(255,255,255,0.5);
-        padding: 12px 24px;
-        cursor: pointer;
-        font-size: 0.9rem;
-        transition: opacity 0.3s ease, transform 0.2s ease;
-      }
-      .tab-btn.active {
-        color: white;
-        border-bottom: 2px solid white;
-      }
       .tab-content { display: none; }
-      .tab-content.active { display: block; }
+      .tab-content.active { display: flex; }
 
       /* --- PhotoSwipe Carousel Look --- */
       .pswp__img {
@@ -347,6 +552,28 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
 
       // Clerk text observer
       initClerkTextObserver();
+
+      // --- The Flâneurs Interactive Crossfade Preview ---
+      {
+        const rows = document.querySelectorAll<HTMLAnchorElement>('.flaneur-row');
+        const imgs = document.querySelectorAll<HTMLImageElement>('.flaneur-preview-img');
+        const previewLink = document.getElementById('flaneur-preview-link') as HTMLAnchorElement | null;
+        const previewLabel = document.getElementById('flaneur-preview-label');
+
+        const activateFlaneur = (idx: number, row: HTMLAnchorElement) => {
+          rows.forEach((r, i) => r.classList.toggle('active', i === idx));
+          imgs.forEach((img, i) => img.classList.toggle('active', i === idx));
+          const href = row.getAttribute('data-flaneur-href');
+          const label = row.getAttribute('data-flaneur-label');
+          if (previewLink && href) previewLink.href = href;
+          if (previewLabel && label) previewLabel.textContent = label;
+        };
+
+        rows.forEach((row, idx) => {
+          row.addEventListener('mouseenter', () => activateFlaneur(idx, row));
+          row.addEventListener('focus', () => activateFlaneur(idx, row));
+        });
+      }
 
       // --- Admin Site Settings Edit Logic ---
       if (AUTH.isAdmin) {
@@ -417,7 +644,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
             e.preventDefault();
           }
         });
-        
+
         const preventEnter = (e: KeyboardEvent) => {
           if (e.key === 'Enter') {
             e.preventDefault();
@@ -430,7 +657,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
 
         // Allow clicking outside to blur explicitly
         document.addEventListener('click', (e) => {
-          if (titleEl && !titleEl.contains(e.target as Node) && 
+          if (titleEl && !titleEl.contains(e.target as Node) &&
               subtitleEl && !subtitleEl.contains(e.target as Node)) {
             titleEl.blur();
             subtitleEl.blur();
@@ -445,6 +672,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
         const bgPreviewImg = document.getElementById('bg-preview-img') as HTMLImageElement;
 
         document.getElementById('change-bg-btn')?.addEventListener('click', () => {
+          if (bgFileInput) bgFileInput.value = '';
+          if (bgFileName) bgFileName.textContent = 'Current backdrop active';
+          if (bgPreviewContainer) bgPreviewContainer.style.display = 'none';
           if (bgModal) {
             bgModal.classList.add('active');
             document.body.style.overflow = 'hidden';
@@ -483,11 +713,13 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
           const progressStatusText = document.getElementById('progress-status-text');
           const progressBarInner = document.getElementById('progress-bar-inner');
           const refreshBtn = document.getElementById('refresh-page-btn');
+          document.getElementById('progress-unlisted-box')?.classList.add('hidden');
+          refreshBtn?.classList.remove('active');
 
           if (progressModal) {
             progressModal.classList.add('active');
-            if (progressTitle) progressTitle.innerText = 'Uploading Background...';
-            if (progressStatusText) progressStatusText.innerText = 'Uploading to Server...';
+            if (progressTitle) progressTitle.innerText = 'UPLOADING BACKGROUND';
+            if (progressStatusText) progressStatusText.innerText = 'Uploading to server...';
             if (progressBarInner) progressBarInner.style.width = '50%';
           }
 
@@ -504,9 +736,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
             const data = await res.json();
             if (res.ok && data.url) {
               if (progressBarInner) progressBarInner.style.width = '100%';
-              if (progressStatusText) progressStatusText.innerText = 'Upload complete! Please refresh.';
+              if (progressStatusText) progressStatusText.innerText = 'Upload complete. Click Done to refresh.';
               if (refreshBtn) {
-                refreshBtn.style.display = 'block';
                 refreshBtn.classList.add('active');
               }
             } else {
@@ -525,7 +756,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
         const btn = document.getElementById('mobile-menu-btn');
         const overlay = document.getElementById('mobile-menu-overlay');
         const links = document.querySelectorAll('.mobile-link');
-        
+
         if (btn && overlay) {
           btn.addEventListener('click', () => {
             btn.classList.toggle('active');
@@ -535,7 +766,7 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin)
             link.addEventListener('click', (e) => {
               btn.classList.remove('active');
               overlay.classList.remove('active');
-              
+
               if (link.id === 'mobile-login-btn') { e.preventDefault(); document.getElementById('custom-login-btn')?.click(); }
               if (link.id === 'mobile-account-btn') { e.preventDefault(); document.getElementById('user-menu-manage')?.click(); }
               if (link.id === 'mobile-signout-btn') { e.preventDefault(); document.getElementById('user-menu-signout')?.click(); }

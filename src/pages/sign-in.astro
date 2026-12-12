@@ -28,9 +28,12 @@ import { SignIn } from '@clerk/astro/components';
       position: absolute;
       top: 2rem;
       left: 2rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
       color: rgba(255,255,255,0.5);
       text-decoration: none;
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       letter-spacing: 0.15em;
       text-transform: uppercase;
       transition: color 0.3s;
@@ -39,7 +42,10 @@ import { SignIn } from '@clerk/astro/components';
   </style>
 </head>
 <body>
-  <a href="/" class="back-link">&larr; Back to Gallery</a>
+  <a href="/" class="back-link">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="11 18 5 12 11 6"></polyline></svg>
+    <span>Back to Gallery</span>
+  </a>
   <div id="sign-in-container">
     <SignIn routing="hash" signUpUrl="/sign-up" />
   </div>

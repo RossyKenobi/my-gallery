@@ -1,7 +1,8 @@
 import type { APIRoute } from 'astro';
+import { nanoid } from 'nanoid';
 import { sql } from '../../../lib/db';
 import { isAdmin, requireRegisteredUser } from '../../../lib/auth';
-import { cleanImages, isValidStackId } from '../../../lib/validate';
+import { cleanCategory, cleanImages, isValidStackId } from '../../../lib/validate';
 import { deleteUnreferencedPhotoObjects } from '../../../lib/r2';
 
 export const prerender = false;
@@ -80,7 +81,7 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
     const adminFlag = regUser.is_admin === true;
 
     const stackRows = await sql`
-      SELECT id, owner_clerk_id, is_portrait FROM stacks WHERE id = ${stackId}
+      SELECT id, owner_clerk_id, is_portrait, category, unlisted_token FROM stacks WHERE id = ${stackId}
     `;
     if (stackRows.length === 0) {
       return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
@@ -92,13 +93,23 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
     const body = await request.json();
     const caption = typeof body.caption === 'string' ? body.caption : '';
     const author = typeof body.author === 'string' ? body.author : '';
+    const nextCategory =
+      body.category !== undefined ? cleanCategory(body.category) : cleanCategory(stackRows[0].category);
+    const currentToken: string | null = stackRows[0].unlisted_token || null;
+    const nextToken: string | null =
+      typeof body.unlisted === 'boolean'
+        ? body.unlisted
+          ? currentToken || nanoid(24)
+          : null
+        : currentToken;
+
     const cleaned = cleanImages(body.images);
     if (!cleaned || cleaned.length === 0) {
       return new Response(JSON.stringify({ error: 'Album must contain at least one valid image' }), { status: 400 });
     }
 
     const existingPhotos = await sql`
-      SELECT id, image_url, thumbnail_url, lqip, is_portrait, expanded_sort_order
+      SELECT id, image_url, thumbnail_url, lqip, is_portrait, width, height, expanded_sort_order
       FROM photos
       WHERE stack_id = ${stackId}
       ORDER BY sort_order ASC, id ASC
@@ -136,13 +147,15 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
           SET sort_order = ${idx},
               thumbnail_url = COALESCE(${item.thumbnail_url}, thumbnail_url),
               lqip = COALESCE(${item.lqip}, lqip),
-              is_portrait = COALESCE(${item.isPortrait}, is_portrait)
+              is_portrait = COALESCE(${item.isPortrait}, is_portrait),
+              width = COALESCE(${item.width}, width),
+              height = COALESCE(${item.height}, height)
           WHERE id = ${pid} AND stack_id = ${stackId}
         `);
       } else {
         queries.push(sql`
-          INSERT INTO photos (stack_id, image_url, thumbnail_url, lqip, is_portrait, sort_order, created_at)
-          VALUES (${stackId}, ${item.url}, ${item.thumbnail_url}, ${item.lqip}, ${item.isPortrait}, ${idx}, NOW())
+          INSERT INTO photos (stack_id, image_url, thumbnail_url, lqip, is_portrait, width, height, sort_order, created_at)
+          VALUES (${stackId}, ${item.url}, ${item.thumbnail_url}, ${item.lqip}, ${item.isPortrait}, ${item.width}, ${item.height}, ${idx}, NOW())
         `);
       }
     }
@@ -157,6 +170,8 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
       UPDATE stacks
       SET caption = ${caption},
           author = ${author},
+          category = ${nextCategory},
+          unlisted_token = ${nextToken},
           is_portrait = COALESCE(${firstPortrait}, is_portrait)
       WHERE id = ${stackId}
     `);
@@ -172,7 +187,7 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
     }
 
     const updatedRows = await sql`
-      SELECT id AS photo_id, image_url AS url, thumbnail_url, lqip, is_portrait, expanded_sort_order
+      SELECT id AS photo_id, image_url AS url, thumbnail_url, lqip, is_portrait, width, height, expanded_sort_order
       FROM photos
       WHERE stack_id = ${stackId}
       ORDER BY sort_order ASC, id ASC
@@ -185,12 +200,23 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
       photoId: r.photo_id,
       expandedSortOrder: r.expanded_sort_order,
       isPortrait: r.is_portrait,
+      width: r.width || 0,
+      height: r.height || 0,
     }));
 
-    return new Response(JSON.stringify({ success: true, images: imagesOut }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return new Response(
+      JSON.stringify({
+        success: true,
+        images: imagesOut,
+        category: nextCategory,
+        isUnlisted: Boolean(nextToken),
+        unlistedToken: nextToken,
+      }),
+      {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }
+    );
   } catch (err: any) {
     console.error('Update stack error:', err);
     return new Response(JSON.stringify({ error: 'Failed to update album' }), { status: 500 });

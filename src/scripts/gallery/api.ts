@@ -3,7 +3,11 @@ import { generateImageVersions } from '../compress';
 const UPLOAD_API = '/api/upload';
 const POSTS_API = '/api/posts';
 
-export async function uploadToR2(file: Blob, filename: string, onProgress?: (percent: number) => void): Promise<{ finalImageUrl: string, thumbnailUrl?: string, lqip?: string }> {
+export async function uploadToR2(
+  file: Blob,
+  filename: string,
+  onProgress?: (percent: number) => void
+): Promise<{ finalImageUrl: string; thumbnailUrl?: string; lqip?: string; width?: number; height?: number }> {
   const { main, thumbnail, lqip } = await generateImageVersions(file);
 
   const formData = new FormData();
@@ -34,7 +38,9 @@ export async function uploadToR2(file: Blob, filename: string, onProgress?: (per
         resolve({
           finalImageUrl: data.finalImageUrl,
           thumbnailUrl: data.thumbnailUrl,
-          lqip: data.lqip
+          lqip: data.lqip,
+          width: typeof data.width === 'number' ? data.width : undefined,
+          height: typeof data.height === 'number' ? data.height : undefined,
         });
       } else {
         reject(new Error((data && data.error) || `Upload failed (HTTP ${xhr.status})`));
@@ -73,8 +79,8 @@ export async function savePostsToR2(posts: any[], scope?: string) {
 
 export async function updateStackInR2(
   stackId: string,
-  payload: { caption: string; author: string; images: any[] }
-): Promise<{ images?: any[] }> {
+  payload: { caption: string; author: string; category?: string; unlisted?: boolean; images: any[] }
+): Promise<{ images?: any[]; category?: string; isUnlisted?: boolean; unlistedToken?: string | null }> {
   const res = await fetch(`/api/stacks/${encodeURIComponent(stackId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

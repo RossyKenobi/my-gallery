@@ -5,6 +5,7 @@ import 'photoswipe/style.css';
 import GalleryShared from '../../components/GalleryShared.astro';
 import { getUserByUsername, getRedirect, ensureUser } from '../../lib/auth';
 import { getGalleryData } from '../api/posts';
+import type { ProfileConfig, SocialLinkItem } from '../api/user/profile';
 
 const { username } = Astro.params;
 
@@ -43,22 +44,118 @@ const currentUsername = currentUserId ? (dbUser?.username || 'USER').toUpperCase
 const pageTitle = pageOwner.profile_title || `${username.toUpperCase()}'s Page`;
 const pageSubtitle = pageOwner.profile_subtitle || 'Selected Works';
 const backgroundUrl = pageOwner.background_url || null;
-// Only these two owner fields are needed client-side; never serialise the whole users row (GA-16)
+// Only safe owner fields are passed client-side; never serialise the whole users row (GA-16)
 const ownerClerkId = pageOwner.clerk_id;
 const ownerGalleryExpanded = !!pageOwner.gallery_expanded;
 const showOnboarding = !backgroundUrl && isOwner;
-const ogImageUrl = new URL(backgroundUrl || '/images/hero_background.jpg', Astro.site || Astro.url.origin).href;
-const canonicalUrl = new URL(Astro.url.pathname, Astro.site || Astro.url.origin).href;
+
+const rawConfig: ProfileConfig =
+  pageOwner.profile_config && typeof pageOwner.profile_config === 'object'
+    ? pageOwner.profile_config
+    : {};
+
+const metaLine = typeof rawConfig.metaLine === 'string' ? rawConfig.metaLine.trim() : '';
+const aboutText = typeof rawConfig.about === 'string' ? rawConfig.about.trim() : '';
+const apparatusText = typeof rawConfig.apparatus === 'string' ? rawConfig.apparatus.trim() : '';
+const veilTone: 'light' | 'default' | 'deep' =
+  rawConfig.veilTone === 'light' || rawConfig.veilTone === 'deep' ? rawConfig.veilTone : 'default';
+const bgFocal: 'top' | 'center' | 'bottom' =
+  rawConfig.bgFocal === 'top' || rawConfig.bgFocal === 'bottom' ? rawConfig.bgFocal : 'center';
+const showEmail = rawConfig.showEmail !== false;
+const showRss = rawConfig.showRss === true;
+const socialLinks: SocialLinkItem[] = Array.isArray(rawConfig.links) ? rawConfig.links.slice(0, 6) : [];
+
+const focalMap: Record<'top' | 'center' | 'bottom', string> = {
+  top: '50% 22%',
+  center: '50% 50%',
+  bottom: '50% 78%',
+};
+const heroFocalCss = focalMap[bgFocal];
+
+const pParam = Astro.url.searchParams.get('p');
+const kParam = Astro.url.searchParams.get('k');
+const photoParam = Astro.url.searchParams.get('photo');
+const iParam = Math.max(0, parseInt(Astro.url.searchParams.get('i') || '0', 10) || 0);
 
 let initialGalleryData: any[] = [];
 try {
   initialGalleryData = await getGalleryData(pageOwner.clerk_id, 'personal', {
     viewerId: currentUserId,
     isAdmin: isCurrentUserAdmin,
+    unlistedStackId: pParam,
+    unlistedKey: kParam,
   });
 } catch (e) {
-  console.error("Failed to fetch personal gallery data", e);
+  console.error('Failed to fetch personal gallery data', e);
 }
+
+const siteOrigin = Astro.site || Astro.url.origin;
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).href;
+const rssUrl = new URL(`/u/${encodeURIComponent(username)}/rss.xml`, siteOrigin).href;
+
+// Dynamic OpenGraph metadata when sharing a specific album/frame (?p= or ?photo=)
+let ogTitle = `${pageTitle} | The Gallery`;
+let ogDesc = pageSubtitle;
+let ogImageUrl = new URL(backgroundUrl || '/images/hero_background.jpg', siteOrigin).href;
+let ogUrl = canonicalUrl;
+
+if (pParam || photoParam) {
+  const matchedStack = pParam
+    ? initialGalleryData.find((s: any) => s.id === pParam)
+    : initialGalleryData.find(
+        (s: any) =>
+          Array.isArray(s.images) && s.images.some((img: any) => String(img?.photoId) === photoParam)
+      );
+
+  if (matchedStack && Array.isArray(matchedStack.images) && matchedStack.images.length > 0) {
+    const matchedImg = photoParam
+      ? matchedStack.images.find((img: any) => String(img?.photoId) === photoParam) || matchedStack.images[0]
+      : matchedStack.images[Math.min(iParam, matchedStack.images.length - 1)] || matchedStack.images[0];
+    const rawImgUrl = typeof matchedImg === 'string' ? matchedImg : matchedImg?.url;
+    if (rawImgUrl) {
+      ogImageUrl = new URL(rawImgUrl, siteOrigin).href;
+    }
+    const cleanCap = String(matchedStack.caption || '').replace(/\s+/g, ' ').trim();
+    const capSnippet = cleanCap.length > 56 ? `${cleanCap.slice(0, 55)}…` : cleanCap;
+    const seriesLabel = String(matchedStack.category || '').trim();
+    ogTitle = capSnippet
+      ? `${capSnippet} — ${pageTitle} | The Gallery`
+      : seriesLabel
+      ? `${seriesLabel} — ${pageTitle} | The Gallery`
+      : `${pageTitle} | The Gallery`;
+    ogDesc = cleanCap || (seriesLabel ? `${seriesLabel} · ${pageSubtitle}` : pageSubtitle);
+
+    const shareUrlObj = new URL(Astro.url.pathname, siteOrigin);
+    shareUrlObj.searchParams.set('p', matchedStack.id);
+    if (photoParam) shareUrlObj.searchParams.set('photo', photoParam);
+    else if (iParam > 0) shareUrlObj.searchParams.set('i', String(iParam));
+    ogUrl = shareUrlObj.href;
+  }
+}
+
+const isUnlistedShareView = Boolean(kParam);
+const hasAboutSection = Boolean(aboutText || apparatusText || isOwner);
+const ownerEmailUpper = pageOwner.email ? pageOwner.email.toUpperCase() : '';
+const hasContactSection = Boolean((showEmail && ownerEmailUpper) || socialLinks.length > 0 || showRss || isOwner);
+
+const safeProfileClientState = {
+  isOwner,
+  ownerClerkId,
+  showOnboarding,
+  galleryExpanded: ownerGalleryExpanded,
+  ownerEmailUpper,
+  rssPath: `/u/${encodeURIComponent(username)}/rss.xml`,
+  config: {
+    metaLine,
+    about: aboutText,
+    apparatus: apparatusText,
+    veilTone,
+    bgFocal,
+    showEmail,
+    showRss,
+    links: socialLinks,
+  },
+};
 ---
 
 <html lang="en">
@@ -69,17 +166,19 @@ try {
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon-light-64.png?v=3" media="(prefers-color-scheme: light)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
     <link rel="canonical" href={canonicalUrl} />
+    <link rel="alternate" type="application/rss+xml" title={`${pageTitle} — RSS Feed`} href={rssUrl} />
+    {isUnlistedShareView && <meta name="robots" content="noindex, nofollow" />}
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{pageTitle} | The Gallery</title>
-    <meta name="description" content={pageSubtitle} />
-    <meta property="og:title" content={`${pageTitle} | The Gallery`} />
-    <meta property="og:description" content={pageSubtitle} />
+    <title>{ogTitle}</title>
+    <meta name="description" content={ogDesc} />
+    <meta property="og:title" content={ogTitle} />
+    <meta property="og:description" content={ogDesc} />
     <meta property="og:image" content={ogImageUrl} />
-    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:url" content={ogUrl} />
     <meta property="og:type" content="profile" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content={`${pageTitle} | The Gallery`} />
-    <meta name="twitter:description" content={pageSubtitle} />
+    <meta name="twitter:title" content={ogTitle} />
+    <meta name="twitter:description" content={ogDesc} />
     <meta name="twitter:image" content={ogImageUrl} />
     <script type="application/ld+json" set:html={JSON.stringify({
       "@context": "https://schema.org",
@@ -89,7 +188,7 @@ try {
       "image": ogImageUrl,
       "url": canonicalUrl
     })} />
-    
+
     <!-- PWA / Offline Support -->
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#000000" />
@@ -105,7 +204,8 @@ try {
       <div class="nav-glass-bg" id="nav-glass-bg"></div>
       <a href="/" class="nav-brand">THE GALLERY</a>
       <div class="nav-links">
-        <a href="#contact" class="nav-link">Contact</a>
+        {hasAboutSection && <a href="#about" class="nav-link" id="nav-about-link">About</a>}
+        {hasContactSection && <a href="#contact" class="nav-link">Contact</a>}
         { !currentUserId ? (
           <button class="nav-link" id="custom-login-btn">Login</button>
         ) : (
@@ -126,7 +226,8 @@ try {
         <span></span><span></span><span></span>
       </button>
       <div class="mobile-menu-overlay" id="mobile-menu-overlay">
-        <a href="#contact" class="nav-link mobile-link">Contact</a>
+        {hasAboutSection && <a href="#about" class="nav-link mobile-link">About</a>}
+        {hasContactSection && <a href="#contact" class="nav-link mobile-link">Contact</a>}
         { !currentUserId ? (
           <button class="nav-link mobile-link" id="mobile-login-btn">Login</button>
         ) : (
@@ -144,78 +245,221 @@ try {
 
     <!-- Profile Hero Section -->
     <header class="profile-hero">
-      {backgroundUrl ? (
-        <img src={backgroundUrl} alt="Profile Background" class="profile-hero-bg" id="profile-hero-bg-img" fetchpriority="high" decoding="async" />
-      ) : (
-        <img src="/images/hero_background.jpg" alt="Profile Background Default" class="profile-hero-bg" id="profile-hero-bg-img" fetchpriority="high" decoding="async" />
-      )}
+      <img
+        src={backgroundUrl || '/images/hero_background.jpg'}
+        alt="Profile Background"
+        class="profile-hero-bg"
+        id="profile-hero-bg-img"
+        style={`object-position: ${heroFocalCss};`}
+        fetchpriority="high"
+        decoding="async"
+      />
       <div class="profile-hero-content" style="padding-top: clamp(5.5rem, 18vh, 180px);">
         <h1 class="hero-title" id="profile-title-edit" contenteditable={isOwner ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={isOwner ? "cursor: text;" : ""}>{pageTitle}</h1>
         <p class="hero-subtitle" id="profile-subtitle-edit" contenteditable={isOwner ? "true" : undefined} spellcheck="false" suppressContentEditableWarning="true" style={isOwner ? "cursor: text;" : ""}>{pageSubtitle}</p>
+        {(metaLine || isOwner) && (
+          <p
+            class="profile-meta-line"
+            id="profile-meta-edit"
+            contenteditable={isOwner ? "true" : undefined}
+            spellcheck="false"
+            suppressContentEditableWarning="true"
+            data-placeholder="ADD LOCATION OR MEDIUM"
+            style={isOwner ? "cursor: text;" : ""}
+          >{metaLine}</p>
+        )}
       </div>
     </header>
 
-    <GalleryShared 
-      isAuthenticated={!!currentUserId} 
-      showEditControls={isOwner || isCurrentUserAdmin} 
-      showInviteModal={!currentUserId} 
-      showClerkModals={!currentUserId} 
+    <!-- Dynamic Series / Chapters Filter Pills (auto-hidden unless >=2 series or unlisted works exist) -->
+    <div id="series-filter-bar" class="series-bar hidden" role="tablist" aria-label="Filter works by series"></div>
+
+    <GalleryShared
+      isAuthenticated={!!currentUserId}
+      showEditControls={isOwner || isCurrentUserAdmin}
+      showInviteModal={!currentUserId}
+      showClerkModals={!currentUserId}
       showChangeBgBtn={isOwner}
       showExpandBtn={true}
       alwaysShowBar={true}
       currentUsername={currentUsername}
     />
 
-    <section id="contact" class="contact-section">
-      <div class="contact-container">
-        <h2 class="contact-title">Contact</h2>
-        <div class="contact-list">
-          <div class="contact-item">
-            <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
-            <a href={`mailto:${pageOwner.email?.toUpperCase()}`}>{pageOwner.email?.toUpperCase() || 'NO EMAIL REGISTERED'}</a>
-          </div>
-        </div>
-      </div>
-    </section>
+    {hasAboutSection && (
+      <Fragment>
+        <section id="about" class="profile-about-section">
+          {(aboutText || isOwner) && (
+            <div
+              class="profile-about-quote"
+              id="profile-about-edit"
+              contenteditable={isOwner ? "true" : undefined}
+              spellcheck="false"
+              suppressContentEditableWarning="true"
+              data-placeholder="Add a personal statement or curatorial note..."
+              style={isOwner ? "cursor: text;" : ""}
+            >{aboutText}</div>
+          )}
+          {((aboutText && apparatusText) || isOwner) && (
+            <div class="apparatus-rule" id="profile-apparatus-rule"></div>
+          )}
+          {(apparatusText || isOwner) && (
+            <div
+              class="apparatus-line"
+              id="profile-apparatus-edit"
+              contenteditable={isOwner ? "true" : undefined}
+              spellcheck="false"
+              suppressContentEditableWarning="true"
+              data-placeholder="ADD CAMERA · LENS · FILM STOCK"
+              style={isOwner ? "cursor: text;" : ""}
+            >{apparatusText}</div>
+          )}
+        </section>
+        <div class="gallery-divider" id="profile-about-divider"></div>
+      </Fragment>
+    )}
 
-    <footer style="padding: 2rem 0 1rem; text-align: center; color: rgba(255,255,255,0.3); font-size: 0.8rem; letter-spacing: 0.1rem;">
-      &copy; 2026 THE GALLERY BY F.Y. | v2.1.0
+    {hasContactSection && (
+      <section id="contact" class="contact-section">
+        <div class="contact-container">
+          <h2 class="contact-title">Contact</h2>
+          <div class="contact-list" id="profile-contact-list">
+            {showEmail && ownerEmailUpper && (
+              <div class="contact-item">
+                <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+                <a href={`mailto:${ownerEmailUpper}`}>{ownerEmailUpper}</a>
+              </div>
+            )}
+            {socialLinks.map((item) => (
+              <div class="contact-item">
+                {item.type === 'instagram' ? (
+                  <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+                ) : item.type === 'x' ? (
+                  <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l11.733 16h4.267l-11.733 -16z"></path><path d="M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772"></path></svg>
+                ) : item.type === 'glass' ? (
+                  <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="14.31" y1="8" x2="20.05" y2="17.94"></line><line x1="9.69" y1="8" x2="21.17" y2="8"></line><line x1="7.38" y1="12" x2="13.12" y2="2.06"></line><line x1="9.69" y1="16" x2="3.95" y2="6.06"></line><line x1="14.31" y1="16" x2="2.83" y2="16"></line><line x1="16.62" y1="12" x2="10.88" y2="21.94"></line></svg>
+                ) : (
+                  <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                )}
+                <a href={item.url} target="_blank" rel="noopener noreferrer">{item.label.toUpperCase()}</a>
+              </div>
+            ))}
+            {showRss && (
+              <div class="contact-item">
+                <svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"></path><path d="M4 4a16 16 0 0 1 16 16"></path><circle cx="5" cy="19" r="1"></circle></svg>
+                <a href={`/u/${encodeURIComponent(username)}/rss.xml`} target="_blank" rel="noopener noreferrer">RSS FEED</a>
+              </div>
+            )}
+          </div>
+          {isOwner && (
+            <div class="contact-owner-actions">
+              <button type="button" class="action-btn" id="open-contact-edit-btn">
+                <span class="text">Edit Contact</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+    )}
+
+    <footer class="site-footer">
+      &copy; 2026 THE GALLERY BY F.Y. | v3.0
     </footer>
 
-    <!-- Background Upload Modal -->
+    <!-- Background & Backdrop Curation Modal (Owner only) -->
     {isOwner && (
-      <div class="modal-overlay" id="bg-upload-modal">
-        <div class="modal-content" style="max-width: 500px; transform: translateY(5vh);">
-          <h3 class="modal-title">SET BACKGROUND</h3>
-          <p class="modal-caption" style="margin-top: 2rem; margin-bottom: 1.5rem;">Customise the background of your own page</p>
-          <div style="display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: 1.5rem;">
-            <label for="bg-file-input" class="action-btn confirm" style="cursor: pointer; display: inline-block;">Choose Photo</label>
-            <span id="bg-file-name" style="color: rgba(255,255,255,0.5); font-size: 0.8rem; letter-spacing: 0.1em;">No photo chosen.</span>
-          </div>
-          <div id="bg-preview-container" style="display: none; margin-bottom: 1.5rem;">
-            <img id="bg-preview-img" style="width: 100%; max-height: 200px; object-fit: cover; border-radius: 16px;" />
-          </div>
-          <div class="modal-actions" style="justify-content: center; gap: 1.5rem;">
-            <button class="action-btn" id="cancel-bg-upload">Cancel</button>
-            <button class="action-btn confirm" id="confirm-bg-upload">Confirm</button>
+      <Fragment>
+        <div class="modal-overlay" id="bg-upload-modal">
+          <div class="modal-content modal-content-medium">
+            <h3 class="modal-title">SET BACKGROUND</h3>
+            <p class="modal-subtitle">Upload a backdrop photo and tune hero veil &amp; framing.</p>
+
+            <div class="modal-body">
+              <div class="drag-drop-zone modal-file-box">
+                <div class="modal-file-row modal-file-row-center">
+                  <label for="bg-file-input" class="action-btn confirm" style="cursor: pointer;">Choose Photo</label>
+                  <span id="bg-file-name" class="modal-file-hint">Current backdrop active</span>
+                </div>
+                <div id="bg-preview-container" class="modal-preview-frame" style="display: none;">
+                  <img id="bg-preview-img" alt="Background preview" />
+                </div>
+              </div>
+
+              <div class="modal-setting-row">
+                <span class="modal-setting-label">HERO VEIL</span>
+                <div class="modal-seg-group" id="bg-veil-group" role="group" aria-label="Hero backdrop veil">
+                  <button type="button" class={`modal-seg-btn ${veilTone === 'light' ? 'active' : ''}`} data-veil="light">Light</button>
+                  <button type="button" class={`modal-seg-btn ${veilTone === 'default' ? 'active' : ''}`} data-veil="default">Default</button>
+                  <button type="button" class={`modal-seg-btn ${veilTone === 'deep' ? 'active' : ''}`} data-veil="deep">Deep</button>
+                </div>
+              </div>
+
+              <div class="modal-setting-row">
+                <span class="modal-setting-label">FOCAL POINT</span>
+                <div class="modal-seg-group" id="bg-focal-group" role="group" aria-label="Hero focal point">
+                  <button type="button" class={`modal-seg-btn ${bgFocal === 'top' ? 'active' : ''}`} data-focal="top">Top</button>
+                  <button type="button" class={`modal-seg-btn ${bgFocal === 'center' ? 'active' : ''}`} data-focal="center">Center</button>
+                  <button type="button" class={`modal-seg-btn ${bgFocal === 'bottom' ? 'active' : ''}`} data-focal="bottom">Bottom</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="modal-actions">
+              <button class="action-btn" id="cancel-bg-upload">Cancel</button>
+              <button class="action-btn confirm" id="confirm-bg-upload">Save</button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <input type="file" id="bg-file-input" accept="image/*" style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0,0,0,0);" />
+        <input type="file" id="bg-file-input" accept="image/*" style="position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0,0,0,0);" />
+
+        <!-- Contact & Social Links Edit Modal (Owner only) -->
+        <div class="modal-overlay" id="contact-edit-modal">
+          <div class="modal-content">
+            <h3 class="modal-title">EDIT CONTACT</h3>
+            <p class="modal-subtitle">Choose what appears in your contact directory.</p>
+
+            <div class="modal-body">
+              <div class="modal-setting-row">
+                <span class="modal-setting-label">EMAIL ADDRESS</span>
+                <div class="modal-seg-group" id="contact-email-group" role="group" aria-label="Email visibility">
+                  <button type="button" class={`modal-seg-btn ${showEmail ? 'active' : ''}`} data-show="true">Visible</button>
+                  <button type="button" class={`modal-seg-btn ${!showEmail ? 'active' : ''}`} data-show="false">Hidden</button>
+                </div>
+              </div>
+
+              <div class="modal-setting-row">
+                <span class="modal-setting-label">RSS FEED LINK</span>
+                <div class="modal-seg-group" id="contact-rss-group" role="group" aria-label="RSS visibility">
+                  <button type="button" class={`modal-seg-btn ${showRss ? 'active' : ''}`} data-show="true">Visible</button>
+                  <button type="button" class={`modal-seg-btn ${!showRss ? 'active' : ''}`} data-show="false">Hidden</button>
+                </div>
+              </div>
+
+              <div id="contact-links-editor" class="contact-links-editor"></div>
+
+              <div class="contact-add-link-wrap">
+                <button type="button" class="action-btn" id="add-social-link-btn">Add Social / Website Link</button>
+              </div>
+            </div>
+
+            <div class="modal-actions">
+              <button class="action-btn" id="cancel-contact-edit">Cancel</button>
+              <button class="action-btn confirm" id="save-contact-edit">Save</button>
+            </div>
+          </div>
+        </div>
+      </Fragment>
     )}
 
     <!-- Onboarding Modal -->
     {showOnboarding && (
       <div class="modal-overlay" id="onboarding-modal">
-        <div class="modal-content" style="max-width: 450px; transform: translateY(5vh);">
-          <h3 class="modal-title" style="letter-spacing: 0.15em;">WELCOME</h3>
-          <p class="modal-caption" style="margin-top: 2.5rem; margin-bottom: 2rem; font-size: 0.85rem; line-height: 1.6; color: rgba(255,255,255,0.6);">
-            Welcome to your own page!<br />Set a background to start.
-          </p>
-          <div class="modal-actions" style="flex-direction: column; align-items: stretch; justify-content: center; gap: 1rem;">
-            <button class="action-btn confirm" id="onboarding-upload" style="width: 100%; white-space: nowrap;">Set Background</button>
-            <button class="action-btn" id="onboarding-later" style="width: 100%; white-space: nowrap;">Set Later</button>
+        <div class="modal-content modal-content-narrow">
+          <h3 class="modal-title">WELCOME</h3>
+          <p class="modal-subtitle">Welcome to your personal space. Set a hero background to begin.</p>
+          <div class="modal-actions">
+            <button class="action-btn" id="onboarding-later">Set Later</button>
+            <button class="action-btn confirm" id="onboarding-upload">Set Background</button>
           </div>
         </div>
       </div>
@@ -231,7 +475,7 @@ try {
         display: flex;
         align-items: center;
         justify-content: center;
-        margin-bottom: 4rem; /* Lower gallery grid further */
+        margin-bottom: 4rem;
       }
       .profile-hero-bg {
         position: fixed;
@@ -240,8 +484,9 @@ try {
         width: 100%;
         height: 100vh;
         object-fit: cover;
-        object-position: center;
+        object-position: 50% 50%;
         z-index: -2;
+        transition: object-position 0.45s cubic-bezier(0.16, 1, 0.3, 1);
       }
       .hero-overlay-blur {
         position: fixed;
@@ -254,36 +499,15 @@ try {
         -webkit-backdrop-filter: blur(0px);
         z-index: -1;
         pointer-events: none;
-        transition: backdrop-filter 0.1s linear, -webkit-backdrop-filter 0.1s linear, background 0.1s linear;
-      }
-      .profile-hero-default {
-        background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 50%, #0a0a0a 100%);
+        transition: backdrop-filter 0.1s linear, -webkit-backdrop-filter 0.1s linear, background 0.15s linear;
       }
       .profile-hero-content {
         position: relative;
         z-index: 2;
         text-align: center;
       }
-      .profile-title {
-        font-family: 'Cormorant Garamond', serif;
-        font-size: clamp(2.5rem, 6vw, 6rem);
-        font-weight: 700;
-        color: white;
-        letter-spacing: 0.05em;
-        margin: 0;
-        text-shadow: 0 4px 15px rgba(0,0,0,0.4);
-      }
       [contenteditable="true"]:focus {
         outline: none;
-      }
-      /* Inherit hero-title and hero-subtitle from global.css */
-      .profile-actions-bar {
-        display: flex;
-        justify-content: flex-end;
-        align-items: center;
-        padding: 1rem 4rem;
-        max-width: 1800px;
-        margin: 0 auto;
       }
 
       /* Edit mode styles */
@@ -305,9 +529,6 @@ try {
       .pswp__item { padding: 0 10% !important; }
 
       @media (max-width: 768px) {
-        .profile-actions-bar {
-          padding: 0.75rem 1.5rem;
-        }
         .profile-hero .hero-title {
           width: auto;
           max-width: 90vw;
@@ -318,19 +539,14 @@ try {
       }
     </style>
 
-    <script define:vars={{ currentUserId, isCurrentUserAdmin, currentUsernameLower, isOwner, ownerClerkId, ownerGalleryExpanded, showOnboarding }}>
+    <script define:vars={{ currentUserId, isCurrentUserAdmin, currentUsernameLower }}>
       window.__AUTH__ = {
         userId: currentUserId,
         isAdmin: isCurrentUserAdmin,
         username: currentUsernameLower,
       };
-      window.__PROFILE__ = {
-        isOwner: isOwner,
-        ownerClerkId: ownerClerkId,
-        showOnboarding: showOnboarding,
-        galleryExpanded: ownerGalleryExpanded,
-      };
     </script>
+    <script type="application/json" id="initial-profile-state" set:html={JSON.stringify(safeProfileClientState).replace(/</g, '\\u003c')}></script>
     <script type="application/json" id="initial-gallery-data" set:html={JSON.stringify(initialGalleryData ?? []).replace(/</g, '\\u003c')}></script>
     <script>
       import { initGallery } from '../../scripts/gallery/index';
@@ -341,13 +557,29 @@ try {
       navigator.serviceWorker?.getRegistrations().then(regs => regs.forEach(r => r.unregister())).catch(() => {});
 
       const AUTH = (window as any).__AUTH__ || {};
-      const PROFILE = (window as any).__PROFILE__ || {};
+      const profileStateEl = document.getElementById('initial-profile-state');
+      const PROFILE = profileStateEl ? JSON.parse(profileStateEl.textContent || '{}') : {};
+      profileStateEl?.remove();
 
-      // User menu & scroll
+      const VEIL_OPACITY_MAP: Record<string, number> = {
+        light: 0.1,
+        default: 0.2,
+        deep: 0.44,
+      };
+      const FOCAL_CSS_MAP: Record<string, string> = {
+        top: '50% 22%',
+        center: '50% 50%',
+        bottom: '50% 78%',
+      };
+
+      const initialVeilTone = PROFILE?.config?.veilTone || 'default';
+      const heroScrollCtrl = initHeroScroll({
+        baseOpacity: VEIL_OPACITY_MAP[initialVeilTone] ?? 0.2,
+      });
+
       initUserMenu();
       initNavigationInterception();
       initClerkTextObserver();
-      initHeroScroll();
       initClerkSignInAndInvite();
 
       // Gallery (personal page mode)
@@ -357,7 +589,7 @@ try {
         isAdmin: AUTH.isAdmin || false,
         ownerClerkId: PROFILE.ownerClerkId,
         canSort: PROFILE.isOwner || false,
-        postsApiUrl: `/api/posts?owner=${PROFILE.ownerClerkId}&sort=personal`,
+        postsApiUrl: `/api/posts?owner=${encodeURIComponent(PROFILE.ownerClerkId || '')}&sort=personal`,
         saveScope: 'personal',
         isOwner: PROFILE.isOwner || false,
         initialExpanded: PROFILE.galleryExpanded || false,
@@ -373,31 +605,43 @@ try {
           document.getElementById('onboarding-later')?.addEventListener('click', () => {
             localStorage.setItem('skip_bg_setup', 'true');
             onboardingModal.classList.remove('active');
-            document.body.style.overflow = '';
+            if (!document.querySelector('.modal-overlay.active')) document.body.style.overflow = '';
           });
 
           document.getElementById('onboarding-upload')?.addEventListener('click', () => {
             onboardingModal.classList.remove('active');
-            document.body.style.overflow = '';
-            // Trigger background upload modal
             const bgModal = document.getElementById('bg-upload-modal');
             if (bgModal) {
               bgModal.classList.add('active');
               document.body.style.overflow = 'hidden';
+            } else {
+              document.body.style.overflow = '';
             }
           });
         }
       }
 
-      // --- Background Upload Logic ---
+      // --- Owner Inline Curation, Background Veil/Focal, and Contact Directory ---
       if (PROFILE.isOwner) {
-        // Text editing logic
         const titleEl = document.getElementById('profile-title-edit');
         const subtitleEl = document.getElementById('profile-subtitle-edit');
+        const metaEl = document.getElementById('profile-meta-edit');
+        const aboutEl = document.getElementById('profile-about-edit');
+        const apparatusEl = document.getElementById('profile-apparatus-edit');
+        const heroBgImg = document.getElementById('profile-hero-bg-img') as HTMLImageElement | null;
+
         let textTimeout: ReturnType<typeof setTimeout> | null = null;
         let isTextDirty = false;
         let saveSeq = 0;
         let toastHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+        let committedVeil: string = PROFILE?.config?.veilTone || 'default';
+        let committedFocal: string = PROFILE?.config?.bgFocal || 'center';
+        let committedShowEmail: boolean = PROFILE?.config?.showEmail !== false;
+        let committedShowRss: boolean = PROFILE?.config?.showRss === true;
+        let committedLinks: Array<{ type?: string; label: string; url: string }> = Array.isArray(PROFILE?.config?.links)
+          ? [...PROFILE.config.links]
+          : [];
 
         const flashSaveToast = (message: string, isError = false) => {
           const toast = document.getElementById('system-toast');
@@ -412,6 +656,16 @@ try {
           }, isError ? 3000 : 1800);
         };
 
+        // Ensure truly empty contenteditable nodes don't keep a stray <br> so CSS :empty::before placeholder works
+        const normalizeEmptyEditable = (el: HTMLElement | null) => {
+          if (!el) return '';
+          const val = (el.innerText || '').trim();
+          if (!val && el.innerHTML !== '') {
+            el.innerHTML = '';
+          }
+          return val;
+        };
+
         const flushProfileText = async () => {
           if (!isTextDirty || !titleEl || !subtitleEl) return;
           if (textTimeout) {
@@ -420,14 +674,23 @@ try {
           }
           isTextDirty = false;
           const mySeq = ++saveSeq;
+          const metaVal = normalizeEmptyEditable(metaEl);
+          const aboutVal = normalizeEmptyEditable(aboutEl);
+          const apparatusVal = normalizeEmptyEditable(apparatusEl);
+
           try {
             const res = await fetch('/api/user/profile', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                title: titleEl.innerText.trim(),
-                subtitle: subtitleEl.innerText.trim()
-              })
+                title: (titleEl.innerText || '').trim(),
+                subtitle: (subtitleEl.innerText || '').trim(),
+                profileConfig: {
+                  metaLine: metaVal,
+                  about: aboutVal,
+                  apparatus: apparatusVal,
+                },
+              }),
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             if (mySeq === saveSeq) flashSaveToast('Saved');
@@ -440,48 +703,74 @@ try {
           }
         };
 
-        const handleTextChange = () => {
+        const handleTextChange = (e: Event) => {
+          const target = e.currentTarget as HTMLElement | null;
+          if (target && !(target.innerText || '').trim() && target.innerHTML === '<br>') {
+            target.innerHTML = '';
+          }
           isTextDirty = true;
           if (textTimeout) clearTimeout(textTimeout);
           textTimeout = setTimeout(flushProfileText, 800);
         };
 
-        titleEl?.addEventListener('input', handleTextChange);
-        subtitleEl?.addEventListener('input', handleTextChange);
-        titleEl?.addEventListener('blur', flushProfileText);
-        subtitleEl?.addEventListener('blur', flushProfileText);
+        const editableEls = [titleEl, subtitleEl, metaEl, aboutEl, apparatusEl].filter(Boolean) as HTMLElement[];
+        editableEls.forEach((el) => {
+          el.addEventListener('input', handleTextChange);
+          el.addEventListener('blur', flushProfileText);
+          el.addEventListener('keydown', (e: KeyboardEvent) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              el.blur();
+            }
+          });
+        });
+
         window.addEventListener('beforeunload', (e) => {
-          if (isTextDirty) {
-            e.preventDefault();
-          }
-        });
-        
-        const preventEnter = (e: KeyboardEvent) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            (e.target as HTMLElement).blur();
-          }
-        };
-        titleEl?.addEventListener('keydown', preventEnter);
-        subtitleEl?.addEventListener('keydown', preventEnter);
-
-        // Allow clicking outside to blur explicitly
-        document.addEventListener('click', (e) => {
-          if (titleEl && !titleEl.contains(e.target as Node) && 
-              subtitleEl && !subtitleEl.contains(e.target as Node)) {
-            titleEl.blur();
-            subtitleEl.blur();
-          }
+          if (isTextDirty) e.preventDefault();
         });
 
-        // Upload logic
+        // --- Background Upload + Live Hero Veil / Focal Controls ---
         const bgModal = document.getElementById('bg-upload-modal');
-        const bgFileInput = document.getElementById('bg-file-input') as HTMLInputElement;
+        const bgFileInput = document.getElementById('bg-file-input') as HTMLInputElement | null;
         const bgFileName = document.getElementById('bg-file-name');
         const bgPreviewContainer = document.getElementById('bg-preview-container');
-        const bgPreviewImg = document.getElementById('bg-preview-img') as HTMLImageElement;
+        const bgPreviewImg = document.getElementById('bg-preview-img') as HTMLImageElement | null;
+
+        let draftVeil = committedVeil;
+        let draftFocal = committedFocal;
+
+        const syncBgSegButtons = () => {
+          document.querySelectorAll<HTMLButtonElement>('#bg-veil-group .modal-seg-btn').forEach((b) => {
+            b.classList.toggle('active', b.getAttribute('data-veil') === draftVeil);
+          });
+          document.querySelectorAll<HTMLButtonElement>('#bg-focal-group .modal-seg-btn').forEach((b) => {
+            b.classList.toggle('active', b.getAttribute('data-focal') === draftFocal);
+          });
+        };
+
+        document.querySelectorAll<HTMLButtonElement>('#bg-veil-group .modal-seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draftVeil = btn.getAttribute('data-veil') || 'default';
+            syncBgSegButtons();
+            heroScrollCtrl.setBaseOpacity(VEIL_OPACITY_MAP[draftVeil] ?? 0.2);
+          });
+        });
+
+        document.querySelectorAll<HTMLButtonElement>('#bg-focal-group .modal-seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draftFocal = btn.getAttribute('data-focal') || 'center';
+            syncBgSegButtons();
+            if (heroBgImg) heroBgImg.style.objectPosition = FOCAL_CSS_MAP[draftFocal] || '50% 50%';
+          });
+        });
 
         document.getElementById('change-bg-btn')?.addEventListener('click', () => {
+          draftVeil = committedVeil;
+          draftFocal = committedFocal;
+          syncBgSegButtons();
+          if (bgFileInput) bgFileInput.value = '';
+          if (bgFileName) bgFileName.textContent = 'Current backdrop active';
+          if (bgPreviewContainer) bgPreviewContainer.style.display = 'none';
           if (bgModal) {
             bgModal.classList.add('active');
             document.body.style.overflow = 'hidden';
@@ -489,6 +778,9 @@ try {
         });
 
         document.getElementById('cancel-bg-upload')?.addEventListener('click', () => {
+          // Revert live preview back to committed settings
+          heroScrollCtrl.setBaseOpacity(VEIL_OPACITY_MAP[committedVeil] ?? 0.2);
+          if (heroBgImg) heroBgImg.style.objectPosition = FOCAL_CSS_MAP[committedFocal] || '50% 50%';
           if (bgModal) {
             bgModal.classList.remove('active');
             if (!document.querySelector('.modal-overlay.active')) document.body.style.overflow = '';
@@ -499,7 +791,6 @@ try {
           if (bgFileInput.files && bgFileInput.files.length > 0) {
             const file = bgFileInput.files[0];
             if (bgFileName) bgFileName.textContent = file.name;
-            // Preview
             const reader = new FileReader();
             reader.onload = (e) => {
               if (bgPreviewImg) bgPreviewImg.src = e.target!.result as string;
@@ -510,30 +801,71 @@ try {
         });
 
         document.getElementById('confirm-bg-upload')?.addEventListener('click', async () => {
-          if (!bgFileInput?.files?.length) return;
+          const hasNewFile = Boolean(bgFileInput?.files?.length);
+          const hasConfigChange = draftVeil !== committedVeil || draftFocal !== committedFocal;
 
-          const file = bgFileInput.files[0];
-
-          // Close modal, show progress
-          if (bgModal) {
-            bgModal.classList.remove('active');
+          if (!hasNewFile && !hasConfigChange) {
+            bgModal?.classList.remove('active');
+            if (!document.querySelector('.modal-overlay.active')) document.body.style.overflow = '';
+            return;
           }
 
+          if (bgModal) bgModal.classList.remove('active');
+
+          // If only veil/focal changed without a new photo, save instantaneously without blocking progress modal
+          if (!hasNewFile && hasConfigChange) {
+            if (!document.querySelector('.modal-overlay.active')) document.body.style.overflow = '';
+            try {
+              const res = await fetch('/api/user/profile', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  profileConfig: { veilTone: draftVeil, bgFocal: draftFocal },
+                }),
+              });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              committedVeil = draftVeil;
+              committedFocal = draftFocal;
+              flashSaveToast('Backdrop settings saved');
+            } catch (err) {
+              console.error(err);
+              heroScrollCtrl.setBaseOpacity(VEIL_OPACITY_MAP[committedVeil] ?? 0.2);
+              if (heroBgImg) heroBgImg.style.objectPosition = FOCAL_CSS_MAP[committedFocal] || '50% 50%';
+              flashSaveToast('Failed to save backdrop settings', true);
+            }
+            return;
+          }
+
+          // New background photo upload (+ optional veil/focal changes)
+          const file = bgFileInput!.files![0];
           const progressModal = document.getElementById('progress-modal');
           const progressTitle = document.getElementById('progress-title');
           const progressStatusText = document.getElementById('progress-status-text');
           const progressBarInner = document.getElementById('progress-bar-inner');
           const refreshBtn = document.getElementById('refresh-page-btn');
+          document.getElementById('progress-unlisted-box')?.classList.add('hidden');
+          refreshBtn?.classList.remove('active');
 
           if (progressModal) {
             progressModal.classList.add('active');
-            if (progressTitle) progressTitle.innerText = 'Uploading Background...';
-            if (progressStatusText) progressStatusText.innerText = 'Uploading to Server...';
+            if (progressTitle) progressTitle.innerText = 'UPLOADING BACKGROUND';
+            if (progressStatusText) progressStatusText.innerText = 'Uploading to server...';
             if (progressBarInner) progressBarInner.style.width = '50%';
           }
 
           try {
-            // Compress image inside try block so unsupported formats (e.g. HEIC) are caught cleanly
+            if (hasConfigChange) {
+              await fetch('/api/user/profile', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  profileConfig: { veilTone: draftVeil, bgFocal: draftFocal },
+                }),
+              });
+              committedVeil = draftVeil;
+              committedFocal = draftFocal;
+            }
+
             const { compressImage } = await import('../../scripts/compress');
             const compressed = await compressImage(file, 2000, 0.85);
             const formData = new FormData();
@@ -545,12 +877,10 @@ try {
             });
             const data = await res.json();
             if (res.ok && data.url) {
+              if (heroBgImg) heroBgImg.src = data.url;
               if (progressBarInner) progressBarInner.style.width = '100%';
-              if (progressStatusText) progressStatusText.innerText = 'Upload complete! Please refresh.';
-              if (refreshBtn) {
-                refreshBtn.style.display = 'block';
-                refreshBtn.classList.add('active');
-              }
+              if (progressStatusText) progressStatusText.innerText = 'Backdrop updated.';
+              refreshBtn?.classList.add('active');
               localStorage.removeItem('skip_bg_setup');
             } else {
               if (progressStatusText) progressStatusText.innerText = 'Upload failed: ' + (data.error || 'Unknown error');
@@ -560,6 +890,181 @@ try {
           }
           if (!document.querySelector('.modal-overlay.active')) document.body.style.overflow = '';
         });
+
+        // --- Contact & Social Directory Editor ---
+        const contactModal = document.getElementById('contact-edit-modal');
+        const linksEditorEl = document.getElementById('contact-links-editor');
+        const addLinkBtn = document.getElementById('add-social-link-btn') as HTMLButtonElement | null;
+        const contactListEl = document.getElementById('profile-contact-list');
+
+        let draftShowEmail = committedShowEmail;
+        let draftShowRss = committedShowRss;
+        let draftLinks: Array<{ label: string; url: string }> = [];
+
+        const ICON_SVGS: Record<string, string> = {
+          email: '<svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>',
+          instagram: '<svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>',
+          x: '<svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l11.733 16h4.267l-11.733 -16z"></path><path d="M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772"></path></svg>',
+          glass: '<svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="14.31" y1="8" x2="20.05" y2="17.94"></line><line x1="9.69" y1="8" x2="21.17" y2="8"></line><line x1="7.38" y1="12" x2="13.12" y2="2.06"></line><line x1="9.69" y1="16" x2="3.95" y2="6.06"></line><line x1="14.31" y1="16" x2="2.83" y2="16"></line><line x1="16.62" y1="12" x2="10.88" y2="21.94"></line></svg>',
+          website: '<svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>',
+          rss: '<svg class="contact-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"></path><path d="M4 4a16 16 0 0 1 16 16"></path><circle cx="5" cy="19" r="1"></circle></svg>',
+        };
+
+        const renderContactListDOM = () => {
+          if (!contactListEl) return;
+          contactListEl.replaceChildren();
+
+          const appendRow = (iconKey: string, text: string, href: string, external = false) => {
+            const row = document.createElement('div');
+            row.className = 'contact-item';
+            row.innerHTML = ICON_SVGS[iconKey] || ICON_SVGS.website;
+            const a = document.createElement('a');
+            a.href = href;
+            a.textContent = text;
+            if (external) {
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+            }
+            row.appendChild(a);
+            contactListEl.appendChild(row);
+          };
+
+          if (committedShowEmail && PROFILE.ownerEmailUpper) {
+            appendRow('email', PROFILE.ownerEmailUpper, `mailto:${PROFILE.ownerEmailUpper}`);
+          }
+          for (const item of committedLinks) {
+            const iconKey = item.type && ICON_SVGS[item.type] ? item.type : 'website';
+            appendRow(iconKey, (item.label || '').toUpperCase(), item.url, true);
+          }
+          if (committedShowRss && PROFILE.rssPath) {
+            appendRow('rss', 'RSS FEED', PROFILE.rssPath, true);
+          }
+        };
+
+        const syncContactSegButtons = () => {
+          document.querySelectorAll<HTMLButtonElement>('#contact-email-group .modal-seg-btn').forEach((b) => {
+            b.classList.toggle('active', (b.getAttribute('data-show') === 'true') === draftShowEmail);
+          });
+          document.querySelectorAll<HTMLButtonElement>('#contact-rss-group .modal-seg-btn').forEach((b) => {
+            b.classList.toggle('active', (b.getAttribute('data-show') === 'true') === draftShowRss);
+          });
+        };
+
+        const renderDraftLinksEditor = () => {
+          if (!linksEditorEl) return;
+          linksEditorEl.replaceChildren();
+
+          draftLinks.forEach((entry, idx) => {
+            const row = document.createElement('div');
+            row.className = 'contact-link-edit-row';
+
+            const labelInput = document.createElement('input');
+            labelInput.type = 'text';
+            labelInput.className = 'modal-pill-input contact-label-input';
+            labelInput.placeholder = 'LABEL (E.G. @HANDLE)';
+            labelInput.maxLength = 60;
+            labelInput.value = entry.label;
+            labelInput.addEventListener('input', () => {
+              draftLinks[idx].label = labelInput.value;
+            });
+
+            const urlInput = document.createElement('input');
+            urlInput.type = 'url';
+            urlInput.className = 'modal-pill-input contact-url-input';
+            urlInput.placeholder = 'https://instagram.com/...';
+            urlInput.maxLength = 300;
+            urlInput.value = entry.url;
+            urlInput.addEventListener('input', () => {
+              draftLinks[idx].url = urlInput.value;
+            });
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'contact-remove-link-btn';
+            removeBtn.setAttribute('aria-label', 'Remove link');
+            removeBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+            removeBtn.addEventListener('click', () => {
+              draftLinks.splice(idx, 1);
+              renderDraftLinksEditor();
+            });
+
+            row.appendChild(labelInput);
+            row.appendChild(urlInput);
+            row.appendChild(removeBtn);
+            linksEditorEl.appendChild(row);
+          });
+
+          if (addLinkBtn) {
+            addLinkBtn.classList.toggle('hidden', draftLinks.length >= 6);
+          }
+        };
+
+        document.querySelectorAll<HTMLButtonElement>('#contact-email-group .modal-seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draftShowEmail = btn.getAttribute('data-show') === 'true';
+            syncContactSegButtons();
+          });
+        });
+
+        document.querySelectorAll<HTMLButtonElement>('#contact-rss-group .modal-seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            draftShowRss = btn.getAttribute('data-show') === 'true';
+            syncContactSegButtons();
+          });
+        });
+
+        addLinkBtn?.addEventListener('click', () => {
+          if (draftLinks.length >= 6) return;
+          draftLinks.push({ label: '', url: '' });
+          renderDraftLinksEditor();
+        });
+
+        document.getElementById('open-contact-edit-btn')?.addEventListener('click', () => {
+          draftShowEmail = committedShowEmail;
+          draftShowRss = committedShowRss;
+          draftLinks = committedLinks.map((l) => ({ label: l.label || '', url: l.url || '' }));
+          syncContactSegButtons();
+          renderDraftLinksEditor();
+          if (contactModal) {
+            contactModal.classList.add('active');
+            document.body.style.overflow = 'hidden';
+          }
+        });
+
+        document.getElementById('cancel-contact-edit')?.addEventListener('click', () => {
+          contactModal?.classList.remove('active');
+          if (!document.querySelector('.modal-overlay.active')) document.body.style.overflow = '';
+        });
+
+        document.getElementById('save-contact-edit')?.addEventListener('click', async () => {
+          const nonEmptyLinks = draftLinks.filter((l) => l.url.trim().length > 0);
+          try {
+            const res = await fetch('/api/user/profile', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                profileConfig: {
+                  showEmail: draftShowEmail,
+                  showRss: draftShowRss,
+                  links: nonEmptyLinks,
+                },
+              }),
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            const savedCfg = data?.profileConfig || {};
+            committedShowEmail = savedCfg.showEmail !== false;
+            committedShowRss = savedCfg.showRss === true;
+            committedLinks = Array.isArray(savedCfg.links) ? savedCfg.links : [];
+            renderContactListDOM();
+            contactModal?.classList.remove('active');
+            if (!document.querySelector('.modal-overlay.active')) document.body.style.overflow = '';
+            flashSaveToast('Contact updated');
+          } catch (err) {
+            console.error(err);
+            flashSaveToast('Failed to update contact', true);
+          }
+        });
       }
     </script>
 
@@ -568,7 +1073,7 @@ try {
         const btn = document.getElementById('mobile-menu-btn');
         const overlay = document.getElementById('mobile-menu-overlay');
         const links = document.querySelectorAll('.mobile-link');
-        
+
         if (btn && overlay) {
           btn.addEventListener('click', () => {
             btn.classList.toggle('active');
@@ -578,7 +1083,7 @@ try {
             link.addEventListener('click', (e) => {
               btn.classList.remove('active');
               overlay.classList.remove('active');
-              
+
               if (link.id === 'mobile-login-btn') { e.preventDefault(); document.getElementById('custom-login-btn')?.click(); }
               if (link.id === 'mobile-account-btn') { e.preventDefault(); document.getElementById('user-menu-manage')?.click(); }
               if (link.id === 'mobile-signout-btn') { e.preventDefault(); document.getElementById('user-menu-signout')?.click(); }

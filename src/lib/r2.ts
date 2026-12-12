@@ -19,7 +19,7 @@ const ALLOWED_FORMATS: Record<string, { ext: 'jpg' | 'png' | 'webp'; contentType
  */
 export async function inspectUploadedImage(
   file: File
-): Promise<{ buffer: Buffer; ext: 'jpg' | 'png' | 'webp'; contentType: string }> {
+): Promise<{ buffer: Buffer; ext: 'jpg' | 'png' | 'webp'; contentType: string; width: number; height: number }> {
   if (file.size === 0 || file.size > MAX_IMAGE_UPLOAD_BYTES) {
     throw new Error('File size must be between 1B and 10MB');
   }
@@ -28,9 +28,16 @@ export async function inspectUploadedImage(
     throw new Error('File size must be between 1B and 10MB');
   }
   let format: string | undefined;
+  let width = 0;
+  let height = 0;
   try {
     const meta = await sharp(buffer).metadata();
     format = meta.format;
+    width = meta.width || 0;
+    height = meta.height || 0;
+    if ((meta.orientation ?? 1) >= 5) {
+      [width, height] = [height, width];
+    }
   } catch {
     throw new Error('Unsupported or corrupted image file');
   }
@@ -38,7 +45,7 @@ export async function inspectUploadedImage(
   if (!matched) {
     throw new Error('Only JPEG, PNG, and WebP images are allowed');
   }
-  return { buffer, ext: matched.ext, contentType: matched.contentType };
+  return { buffer, ext: matched.ext, contentType: matched.contentType, width, height };
 }
 
 export function getS3Client() {

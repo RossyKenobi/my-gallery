@@ -27,71 +27,114 @@ export const prerender = false;
       position: absolute;
       top: 2rem;
       left: 2rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
       color: rgba(255,255,255,0.5);
       text-decoration: none;
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       letter-spacing: 0.15em;
       text-transform: uppercase;
       transition: color 0.3s;
     }
     .back-link:hover { color: white; }
-    
+
     #invite-form {
-      background: rgba(255, 255, 255, 0.03);
-      padding: 3rem;
+      background: rgba(255, 255, 255, 0.035);
+      backdrop-filter: blur(32px);
+      -webkit-backdrop-filter: blur(32px);
+      padding: 2.5rem;
       border-radius: 24px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: 0 24px 54px rgba(0, 0, 0, 0.48);
       text-align: center;
-      width: 90%;
-      max-width: 400px;
+      width: 92%;
+      max-width: 420px;
+    }
+    .invite-title {
+      margin: 0;
+      font-weight: 400;
+      font-size: 0.92rem;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+    }
+    .invite-sub {
+      margin: 0.6rem auto 0;
+      font-size: 0.76rem;
+      line-height: 1.65;
+      letter-spacing: 0.04em;
+      color: rgba(255, 255, 255, 0.48);
     }
     input {
-      background: transparent;
-      border: none;
-      border-bottom: 1px solid rgba(255,255,255,0.2);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 40px;
       color: white;
-      padding: 0.75rem 0;
+      height: 40px;
+      padding: 0 1.15rem;
       width: 100%;
-      margin: 1.5rem 0;
+      box-sizing: border-box;
+      margin: 1.75rem 0 0;
       text-align: center;
-      font-size: 1rem;
-      letter-spacing: 0.15em;
+      font-family: 'Montserrat', sans-serif;
+      font-size: 0.75rem;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
       outline: none;
-      transition: border-color 0.3s;
+      transition: border-color 0.25s ease, background 0.25s ease;
     }
-    input:focus { border-bottom-color: rgba(255,255,255,0.8); }
+    input::placeholder {
+      color: rgba(255, 255, 255, 0.34);
+      font-size: 0.7rem;
+      letter-spacing: 0.12em;
+    }
+    input:focus {
+      border-color: rgba(255, 255, 255, 0.42);
+      background: rgba(255, 255, 255, 0.075);
+    }
     button {
       background: white;
       color: black;
-      border: none;
-      padding: 0.75rem 2rem;
+      border: 1px solid white;
+      height: 40px;
+      min-width: 132px;
+      padding: 0 1.6rem;
+      margin-top: 1.85rem;
       border-radius: 40px;
-      font-size: 0.75rem;
+      font-family: 'Montserrat', sans-serif;
+      font-size: 0.74rem;
       letter-spacing: 0.15em;
       text-transform: uppercase;
       cursor: pointer;
       font-weight: 500;
+      transition: background 0.25s ease;
     }
-    button:hover { background: rgba(255,255,255,0.8); }
+    button:hover { background: rgba(255,255,255,0.85); }
     #error-msg {
-      color: #e11d48;
-      font-size: 0.8rem;
-      margin-top: 1rem;
-      height: 1rem;
+      color: #fda4af;
+      font-size: 0.74rem;
+      letter-spacing: 0.06em;
+      margin-top: 0.65rem;
+      min-height: 1.1rem;
       opacity: 0;
+      transition: opacity 0.25s ease;
     }
     #error-msg.show { opacity: 1; }
     #sign-up-container { display: none; }
   </style>
 </head>
 <body>
-  <a href="/" class="back-link">&larr; Back to Gallery</a>
-  
+  <a href="/" class="back-link">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="11 18 5 12 11 6"></polyline></svg>
+    <span>Back to Gallery</span>
+  </a>
+
   <div id="invite-form">
-    <h3 style="margin-top: 0; letter-spacing: 0.25em; font-weight: 300;">INVITATION</h3>
-    <input type="text" id="invite-input" placeholder="ENTER CODE" />
-    <button id="verify-btn">Verify</button>
+    <h3 class="invite-title">INVITATION</h3>
+    <p class="invite-sub">Enter your resident invitation code to continue.</p>
+    <input type="text" id="invite-input" placeholder="ENTER INVITATION CODE" autocomplete="off" />
     <div id="error-msg">Invalid Code</div>
+    <button id="verify-btn" style="margin-top: 0.9rem;">Verify</button>
   </div>
 
   <div id="sign-up-container"></div>
@@ -138,7 +181,7 @@ export const prerender = false;
                   dividerLine: { background: 'rgba(237,237,237,0.1)' },
                   dividerText: { color: 'rgba(237,237,237,0.5)' },
                   formFieldLabel: { color: 'rgba(237,237,237,0.7)', fontFamily: "'Montserrat', sans-serif", fontSize: '0.8rem' },
-                  formFieldInput: { background: 'transparent', border: 'none', borderBottom: '1px solid rgba(237,237,237,0.2)', borderRadius: '0', color: '#ededed', padding: '0.75rem 0', outline: 'none', boxShadow: 'none' },
+                  formFieldInput: { background: 'transparent', border: '1px solid rgba(237,237,237,0.15)', borderRadius: '40px', color: '#ededed', padding: '0.75rem 1.25rem', outline: 'none', boxShadow: 'none' },
                   formButtonPrimary: { background: '#ededed', color: 'black', borderRadius: '40px', textTransform: 'uppercase', letterSpacing: '0.15em', fontWeight: '500', border: 'none', padding: '0.75rem 2rem' },
                   footer: { background: 'transparent' },
                   footerActionText: { color: 'rgba(237,237,237,0.5)' },

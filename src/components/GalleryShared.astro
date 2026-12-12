@@ -45,23 +45,43 @@ const { isAuthenticated, showEditControls, showInviteModal = false, showClerkMod
     <!-- Import Modal -->
     <div class="modal-overlay" id="import-modal">
       <div class="modal-content">
-        <h3 class="modal-title" style="margin-bottom: 0.5rem; letter-spacing: 0.2em;">CREATE NEW ALBUM</h3>
-        <p style="color: rgba(255,255,255,0.4); font-size: 0.75rem; letter-spacing: 0.05em; text-align: center; margin-bottom: 2rem;">Import any amount of photos to create a new album.</p>
+        <h3 class="modal-title">CREATE NEW ALBUM</h3>
+        <p class="modal-subtitle">Import photos, name an optional series, or set visibility.</p>
 
-        <div id="local-tab" class="tab-content active">
-          <div class="modal-input-group" style="display: flex; flex-direction: column; gap: 0.75rem;">
-            <div id="local-drag-zone" class="drag-drop-zone">
-              <div id="local-choose-header" style="display: flex; align-items: center; justify-content: flex-start; gap: 1rem;">
-                  <label for="local-file-input" class="action-btn confirm" style="cursor: pointer; display: inline-block;">Choose Photos</label>
-                  <span id="file-name-display" style="color: rgba(255,255,255,0.5); font-size: 0.8rem; letter-spacing: 0.1em; font-weight: 300;">Or drag & drop photos here</span>
-              </div>
-              <div id="local-preview-grid" class="mini-gallery-grid" style="display: none; margin: 1rem 0 0 0; padding: 0; text-align: left;"></div>
+        <div id="local-tab" class="tab-content active modal-body">
+          <div id="local-drag-zone" class="drag-drop-zone">
+            <div id="local-choose-header" class="modal-file-row">
+              <label for="local-file-input" class="action-btn confirm" style="cursor: pointer;">Choose Photos</label>
+              <span id="file-name-display" class="modal-file-hint">Or drag &amp; drop photos here</span>
             </div>
-            <textarea id="local-caption-input" class="mini-caption-textarea" placeholder="Say Something?" rows="2"></textarea>
+            <div id="local-preview-grid" class="mini-gallery-grid" style="display: none;"></div>
+          </div>
+
+          <textarea id="local-caption-input" class="mini-caption-textarea" placeholder="Write a caption (optional)..." rows="2"></textarea>
+
+          <div class="modal-meta-row">
+            <input
+              type="text"
+              id="local-series-input"
+              class="modal-pill-input"
+              placeholder="Series / Chapter (Optional)"
+              maxlength="60"
+              autocomplete="off"
+            />
+            <div class="modal-seg-group" id="local-visibility-group" role="group" aria-label="Album visibility">
+              <button type="button" class="modal-seg-btn active" data-vis="public">Public</button>
+              <button type="button" class="modal-seg-btn" data-vis="unlisted">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="11" width="16" height="10" rx="2" ry="2"></rect>
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+                </svg>
+                <span>Unlisted</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <div class="modal-actions" style="margin-top: 2.5rem; justify-content: center; gap: 1.5rem;">
+        <div class="modal-actions">
           <button class="action-btn" id="close-import-modal">Cancel</button>
           <button class="action-btn confirm" id="confirm-import">Confirm</button>
         </div>
@@ -71,14 +91,43 @@ const { isAuthenticated, showEditControls, showInviteModal = false, showClerkMod
     <!-- Mini Gallery Edit Modal -->
     <div class="modal-overlay" id="mini-gallery-modal">
       <div class="modal-content">
-        <h3 class="modal-title" style="letter-spacing: 0.2em;">EDIT ALBUM</h3>
-        <p class="modal-caption" style="margin-bottom: 0;">Drag to reorder, click × to delete. Or drag & drop new photos.</p>
-        <div id="mini-gallery-grid" class="mini-gallery-grid drag-drop-zone"></div>
-        <textarea id="mini-caption-input" class="mini-caption-textarea" placeholder="Say Something?" rows="2"></textarea>
+        <h3 class="modal-title">EDIT ALBUM</h3>
+        <p class="modal-subtitle">Drag to reorder, click &times; to remove, or drop new photos.</p>
 
-        <div class="modal-actions" style="margin-top: 2.5rem; justify-content: flex-end; gap: 1.5rem;">
+        <div class="modal-body">
+          <div id="mini-gallery-grid" class="mini-gallery-grid drag-drop-zone"></div>
+          <textarea id="mini-caption-input" class="mini-caption-textarea" placeholder="Write a caption (optional)..." rows="2"></textarea>
+
+          <div class="modal-meta-row" id="mini-meta-row">
+            <input
+              type="text"
+              id="mini-series-input"
+              class="modal-pill-input"
+              placeholder="Series / Chapter (Optional)"
+              maxlength="60"
+              autocomplete="off"
+            />
+            <div class="modal-seg-group" id="mini-visibility-group" role="group" aria-label="Album visibility">
+              <button type="button" class="modal-seg-btn active" data-vis="public">Public</button>
+              <button type="button" class="modal-seg-btn" data-vis="unlisted">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="11" width="16" height="10" rx="2" ry="2"></rect>
+                  <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+                </svg>
+                <span>Unlisted</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="mini-unlisted-box" class="modal-unlisted-box hidden">
+            <span id="mini-unlisted-url" class="modal-unlisted-url">Private link will be generated on save</span>
+            <button type="button" class="action-btn confirm modal-compact-btn" id="mini-copy-unlisted-btn">Copy Link</button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
           <button class="action-btn" id="close-mini-gallery">Cancel</button>
-          <button class="action-btn confirm" id="mini-import-btn" style="color: black;">Import</button>
+          <button class="action-btn" id="mini-import-btn">Add Photos</button>
           <button class="action-btn confirm" id="confirm-mini-gallery">Done</button>
         </div>
       </div>
@@ -86,39 +135,47 @@ const { isAuthenticated, showEditControls, showInviteModal = false, showClerkMod
 
     <!-- Confirm Discard Modal -->
     <div class="modal-overlay" id="confirm-discard-modal" style="z-index: 2000;">
-      <div class="modal-content">
-        <h3 class="modal-title">Discard Changes</h3>
-        <p class="modal-caption" style="margin-bottom: 2rem;">All unsaved changes will be discarded.<br>Are you sure you want to cancel?</p>
-        <div class="modal-actions" style="justify-content: center; gap: 2rem; margin-top: 2rem;">
-          <button class="action-btn" id="cancel-discard-btn">No</button>
-          <button class="action-btn confirm" id="confirm-discard-btn" style="color: #e11d48;">Yes, Discard</button>
+      <div class="modal-content modal-content-narrow">
+        <h3 class="modal-title">DISCARD CHANGES</h3>
+        <p class="modal-subtitle">All unsaved changes will be lost. Continue without saving?</p>
+        <div class="modal-actions">
+          <button class="action-btn" id="cancel-discard-btn">Keep Editing</button>
+          <button class="action-btn confirm modal-danger-confirm" id="confirm-discard-btn">Discard</button>
         </div>
       </div>
     </div>
 
     <!-- Confirm Delete Modal -->
     <div class="modal-overlay" id="confirm-delete-modal" style="z-index: 2000;">
-      <div class="modal-content">
-        <h3 class="modal-title" style="letter-spacing: 0.2em;">DELETE ALBUM</h3>
-        <p class="modal-caption" style="margin-bottom: 1.5rem;">Are you sure you want to delete this album?<br>This action cannot be undone.</p>
-        <div id="delete-thumbnails-container" style="display: flex; gap: 0.5rem; justify-content: center; margin-bottom: 2rem; flex-wrap: wrap; max-height: 200px; overflow-y: auto;"></div>
-        <div class="modal-actions" style="justify-content: center; gap: 2rem; margin-top: 1rem;">
+      <div class="modal-content modal-content-narrow">
+        <h3 class="modal-title">DELETE ALBUM</h3>
+        <p class="modal-subtitle">This album will be permanently deleted and cannot be recovered.</p>
+        <div class="modal-body">
+          <div id="delete-thumbnails-container" class="delete-thumbnails-grid"></div>
+        </div>
+        <div class="modal-actions">
           <button class="action-btn" id="cancel-delete-btn">Cancel</button>
-          <button class="action-btn confirm" id="confirm-delete-btn" style="color: #e11d48;">Delete</button>
+          <button class="action-btn confirm modal-danger-confirm" id="confirm-delete-btn">Delete</button>
         </div>
       </div>
     </div>
 
     <!-- Progress Modal -->
     <div class="modal-overlay" id="progress-modal">
-      <div class="modal-content">
-        <h3 class="modal-title" id="progress-title">Importing...</h3>
-        <div class="progress-container">
-          <div class="progress-bar" id="progress-bar-inner"></div>
+      <div class="modal-content modal-content-narrow">
+        <h3 class="modal-title" id="progress-title">IMPORTING</h3>
+        <p class="modal-subtitle" id="progress-status-text">Preparing...</p>
+        <div class="modal-body">
+          <div class="progress-container">
+            <div class="progress-bar" id="progress-bar-inner"></div>
+          </div>
+          <div id="progress-unlisted-box" class="modal-unlisted-box hidden">
+            <span id="progress-unlisted-url" class="modal-unlisted-url"></span>
+            <button type="button" class="action-btn confirm modal-compact-btn" id="progress-copy-unlisted-btn">Copy Link</button>
+          </div>
         </div>
-        <p class="progress-status" id="progress-status-text">Preparing...</p>
-        <div class="modal-actions" style="justify-content: center; margin-top: 0.5rem;">
-          <button class="refresh-btn" id="refresh-page-btn">Refresh</button>
+        <div class="modal-actions">
+          <button class="refresh-btn" id="refresh-page-btn">Done</button>
         </div>
       </div>
     </div>
@@ -137,15 +194,16 @@ const { isAuthenticated, showEditControls, showInviteModal = false, showClerkMod
 {showInviteModal && (
   <!-- Invite Modal -->
   <div class="modal-overlay" id="invite-modal">
-    <div class="modal-content" style="max-width: 400px; padding: 1.5rem 2.5rem 2rem 2.5rem; display: flex; flex-direction: column; align-items: center; justify-content: space-between; min-height: auto;">
-      <h3 class="modal-title" style="margin-bottom: 0; font-family: 'Montserrat', sans-serif; letter-spacing: 0.1em; font-weight: 400; text-transform: uppercase;">Invitation</h3>
-      
-      <div style="width: 100%; position: relative; margin: 1.5rem 0;">
-        <input type="text" id="invite-input" placeholder="Enter Invitation Code" style="background: transparent; border: none; border-bottom: 1px solid rgba(255,255,255,0.2); padding: 0.75rem 0; width: 100%; font-size: 1rem; color: white; outline: none; text-align: center; font-family: inherit; letter-spacing: 0.1em;" />
-        <div id="invite-error-msg" style="position: absolute; width: 100%; text-align: center; color: #e11d48; font-size: 0.8rem; bottom: -1.5rem; opacity: 0; transition: opacity 0.3s; pointer-events: none;">Invalid Code</div>
+    <div class="modal-content modal-content-narrow">
+      <h3 class="modal-title">INVITATION</h3>
+      <p class="modal-subtitle">Enter your resident invitation code to continue.</p>
+
+      <div class="modal-body">
+        <input type="text" id="invite-input" class="modal-pill-input modal-pill-input-center" placeholder="ENTER INVITATION CODE" autocomplete="off" />
+        <div id="invite-error-msg" class="modal-inline-error">Invalid Code</div>
       </div>
 
-      <div class="modal-actions" style="justify-content: center; gap: 2rem; margin-top: 0.5rem; width: 100%;">
+      <div class="modal-actions">
         <button class="action-btn" id="cancel-invite-btn">Cancel</button>
         <button class="action-btn confirm" id="verify-invite-btn">Verify</button>
       </div>
@@ -173,48 +231,51 @@ const { isAuthenticated, showEditControls, showInviteModal = false, showClerkMod
 
 <!-- Share Modal -->
 <div class="modal-overlay" id="share-modal" style="z-index: 100005;">
-  <div class="modal-content" style="max-width: 380px; padding: 2.5rem 2rem;">
-    <h2 style="font-family: 'Cormorant Garamond', serif; font-size: 1.8rem; margin: 0 0 2rem; text-align: center; color: white;">Share This Moment</h2>
-    <div class="share-options" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem; text-align: center;">
-      <button class="share-btn" data-network="x" aria-label="X (Twitter)" style="background:none; border:none; color:white; cursor:pointer; padding: 0; display:flex; flex-direction:column; align-items:center; gap: 0.8rem; transition: transform 0.2s;">
-        <div style="width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,0.05); display: flex; justify-content: center; align-items: center; border: 1px solid rgba(255,255,255,0.1);">
-          <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line><path d="M22 2L15 15L22 22H18L13 15L8 22H2L9 9L2 2H6L11 9L16 2H22Z" fill="none"></path></svg>
-        </div>
-        <span style="font-family: 'Montserrat', sans-serif; font-size: 0.65rem; letter-spacing: 0.1em; opacity: 0.7;">X</span>
-      </button>
-      <button class="share-btn" data-network="instagram" aria-label="Instagram" style="background:none; border:none; color:white; cursor:pointer; padding: 0; display:flex; flex-direction:column; align-items:center; gap: 0.8rem; transition: transform 0.2s;">
-        <div style="width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,0.05); display: flex; justify-content: center; align-items: center; border: 1px solid rgba(255,255,255,0.1);">
-          <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
-        </div>
-        <span style="font-family: 'Montserrat', sans-serif; font-size: 0.65rem; letter-spacing: 0.1em; opacity: 0.7;">INSTAGRAM</span>
-      </button>
-      <button class="share-btn" data-network="facebook" aria-label="Facebook" style="background:none; border:none; color:white; cursor:pointer; padding: 0; display:flex; flex-direction:column; align-items:center; gap: 0.8rem; transition: transform 0.2s;">
-        <div style="width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,0.05); display: flex; justify-content: center; align-items: center; border: 1px solid rgba(255,255,255,0.1);">
-          <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"></path></svg>
-        </div>
-        <span style="font-family: 'Montserrat', sans-serif; font-size: 0.65rem; letter-spacing: 0.1em; opacity: 0.7;">FACEBOOK</span>
-      </button>
-      <button class="share-btn" data-network="tiktok" aria-label="TikTok" style="background:none; border:none; color:white; cursor:pointer; padding: 0; display:flex; flex-direction:column; align-items:center; gap: 0.8rem; transition: transform 0.2s;">
-        <div style="width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,0.05); display: flex; justify-content: center; align-items: center; border: 1px solid rgba(255,255,255,0.1);">
-          <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"></path><line x1="15" y1="4" x2="15" y2="4.01"></line></svg>
-        </div>
-        <span style="font-family: 'Montserrat', sans-serif; font-size: 0.65rem; letter-spacing: 0.1em; opacity: 0.7;">TIKTOK</span>
-      </button>
-      <button class="share-btn" data-network="wechat" aria-label="WeChat" style="background:none; border:none; color:white; cursor:pointer; padding: 0; display:flex; flex-direction:column; align-items:center; gap: 0.8rem; transition: transform 0.2s;">
-        <div style="width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,0.05); display: flex; justify-content: center; align-items: center; border: 1px solid rgba(255,255,255,0.1);">
-          <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 8.5-8.5c4.7 0 8.5 3.8 8.5 8.5z"></path></svg>
-        </div>
-        <span style="font-family: 'Montserrat', sans-serif; font-size: 0.65rem; letter-spacing: 0.1em; opacity: 0.7;">WECHAT</span>
-      </button>
-      <button class="share-btn" data-network="weibo" aria-label="Weibo" style="background:none; border:none; color:white; cursor:pointer; padding: 0; display:flex; flex-direction:column; align-items:center; gap: 0.8rem; transition: transform 0.2s;">
-        <div style="width: 48px; height: 48px; border-radius: 50%; background: rgba(255,255,255,0.05); display: flex; justify-content: center; align-items: center; border: 1px solid rgba(255,255,255,0.1);">
-          <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15c-2.76 0-5-1.79-5-4 0-2.21 2.24-4 5-4s5 1.79 5 4c0 2.21-2.24 4-5 4zm4-9c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"></path></svg>
-        </div>
-        <span style="font-family: 'Montserrat', sans-serif; font-size: 0.65rem; letter-spacing: 0.1em; opacity: 0.7;">WEIBO</span>
-      </button>
+  <div class="modal-content modal-content-narrow">
+    <h3 class="modal-title">SHARE THIS MOMENT</h3>
+    <p class="modal-subtitle">Share a direct link with album preview metadata.</p>
+    <div class="modal-body">
+      <div class="share-options">
+        <button class="share-btn" data-network="x" aria-label="X (Twitter)">
+          <div class="share-icon-circle">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l11.733 16h4.267l-11.733 -16z"></path><path d="M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772"></path></svg>
+          </div>
+          <span class="share-label">X</span>
+        </button>
+        <button class="share-btn" data-network="instagram" aria-label="Instagram">
+          <div class="share-icon-circle">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+          </div>
+          <span class="share-label">INSTAGRAM</span>
+        </button>
+        <button class="share-btn" data-network="facebook" aria-label="Facebook">
+          <div class="share-icon-circle">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"></path></svg>
+          </div>
+          <span class="share-label">FACEBOOK</span>
+        </button>
+        <button class="share-btn" data-network="tiktok" aria-label="TikTok">
+          <div class="share-icon-circle">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"></path></svg>
+          </div>
+          <span class="share-label">TIKTOK</span>
+        </button>
+        <button class="share-btn" data-network="wechat" aria-label="WeChat">
+          <div class="share-icon-circle">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 8.5-8.5c4.7 0 8.5 3.8 8.5 8.5z"></path></svg>
+          </div>
+          <span class="share-label">WECHAT</span>
+        </button>
+        <button class="share-btn" data-network="weibo" aria-label="Weibo">
+          <div class="share-icon-circle">
+            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="14" r="7"></circle><circle cx="10.5" cy="14.5" r="2"></circle><path d="M16.5 6.5a5 5 0 0 1 3 4.5"></path><path d="M15 3.5a8 8 0 0 1 6.5 7.5"></path></svg>
+          </div>
+          <span class="share-label">WEIBO</span>
+        </button>
+      </div>
     </div>
-    <div style="margin-top: 2rem; display: flex; justify-content: center;">
-      <button class="cancel-btn close-modal" style="background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: white; padding: 0.7rem 2.5rem; border-radius: 40px; font-family: 'Montserrat', sans-serif; font-size: 0.75rem; letter-spacing: 0.1em; cursor: pointer; transition: all 0.3s ease;">CANCEL</button>
+    <div class="modal-actions">
+      <button class="action-btn close-modal">Cancel</button>
     </div>
   </div>
 </div>
